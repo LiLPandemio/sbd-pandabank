@@ -1,0 +1,32 @@
+# +-----------------------------------------------------------------------+
+# |  @author     Marc Moreno (LiLPandemio), Adria Vidosa (Aty)            |
+# |  @email      marc.moreno@estudiant.enti.cat                           |
+# |              adria.vidosa@estudiant.enti.cat                          |
+# |  @project    sbd-pandabank                                            |
+# +-----------------------------------------------------------------------+
+# Stack de PandaBank. De momento solo la BD, la app vendra en M3
+
+services:
+  db:
+    image: mysql:8.4                                    #LTS, la 9.x no la quiero ni ver
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}       #Todo sale del .env
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      TZ: Europe/Madrid
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
+    ports:
+      - "3306:3306"
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./db/init:/docker-entrypoint-initdb.d:ro       #Scripts .sql que se cargan al arrancar
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  db_data:
