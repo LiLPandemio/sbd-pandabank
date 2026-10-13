@@ -1,0 +1,12 @@
+# secretos, NUNCA al repo
+.env
+
+# python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# editores
+.vscode/
+.idea/
