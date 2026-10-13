@@ -14,6 +14,16 @@ Banca online (caso 2 del enunciado). BD en MySQL + app en Python, y hito a hito 
 3. pip install -r requirements.txt
 4. python app/main.py
 
+### Ojito con el volumen
+Los `.sql` de `db/init` solo se ejecutan la primera vez, cuando el volumen de MySQL está vacío. Si tocáis el esquema (o el arranque falla a medias) hay que tirar el volumen y volver a levantar:
+
+```
+docker compose down -v
+docker compose up -d
+```
+
+Si no, MySQL arranca con la BD vacía y sin decir nada (me ha costado media hora darme cuenta).
+
 ## Usuarios de prueba
 | Rol | Usuario | Dónde está la contraseña |
 |-----|---------|---------------------------|

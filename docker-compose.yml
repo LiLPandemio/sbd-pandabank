@@ -21,7 +21,7 @@ services:
       - "3306:3306"
     volumes:
       - db_data:/var/lib/mysql
-      - ./db/init:/docker-entrypoint-initdb.d:ro       #Scripts .sql que se cargan al arrancar
+      - ./db/init:/docker-entrypoint-initdb.d:ro       #OJITO: solo se ejecutan con el volumen VACIO
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       interval: 5s
