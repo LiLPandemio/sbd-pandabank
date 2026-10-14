@@ -28,6 +28,8 @@ config = {}
 config["semilla"]         = 2026                        #Misma semilla = mismos datos siempre
 config["locale"]          = "es_ES"
 config["n_clientes"]      = 300
+config["n_transferencias"] = 600
+config["n_prestamos"]     = 80
 config["fecha_fin"]       = date(2026, 10, 12)          #Los datos llegan hasta aqui
 
 #Database configuration
@@ -176,6 +178,35 @@ def gen_movimientos(cuentas, tarjetas):
     return drows
 
 
+CONCEPTOS_TRANSF = ["Alquiler", "Pago piso", "Cena", "Regalo", "Devolucion", "Factura", "Viaje", "Clases", "Varios"]
+
+
+def gen_transferencias(cuentas):
+    drows = []
+    origenes = [c for c in cuentas if c[4] != "ahorro"]
+    for i in range(1, config["n_transferencias"] + 1):
+        cta = random.choice(origenes)
+        f = fecha_entre(cta[6], config["fecha_fin"])
+        hora = datetime(f.year, f.month, f.day, random.randint(7, 23), random.randint(0, 59))
+        estado = random.choices(["completada", "rechazada", "pendiente"], weights=[90, 5, 5])[0]
+        drows.append((i, cta[0], fake.iban(), fake.name(), round(random.uniform(10, 1500), 2),
+                      random.choice(CONCEPTOS_TRANSF), hora, estado))
+    return drows
+
+
+def gen_prestamos(clientes, cuentas, empleados):
+    drows = []
+    tramitan = [e[0] for e in empleados if e[7] in ("gestor", "director")]
+    for i in range(1, config["n_prestamos"] + 1):
+        cta = random.choice(cuentas)
+        drows.append((i, cta[2], cta[0], random.choice(tramitan),
+                      random.choice([3000, 6000, 10000, 15000, 20000, 30000, 45000, 60000]),
+                      round(random.uniform(3.5, 9.5), 3), random.choice([12, 24, 36, 48, 60, 84, 120]),
+                      fecha_entre(date(2018, 1, 1), config["fecha_fin"]),
+                      random.choices(["estudio", "aprobado", "denegado", "amortizado"], weights=[10, 55, 15, 20])[0]))
+    return drows
+
+
 #-------------------------------------------------------------------------
 # INSERTS
 #-------------------------------------------------------------------------
@@ -206,6 +237,8 @@ def main():
     cuentas = gen_cuentas(clientes, sucursales)
     tarjetas = gen_tarjetas(cuentas)
     movimientos = gen_movimientos(cuentas, tarjetas)
+    transferencias = gen_transferencias(cuentas)
+    prestamos = gen_prestamos(clientes, cuentas, empleados)
 
     try:
         limpiar(cur)
@@ -215,6 +248,8 @@ def main():
         insertar(cur, "INSERT INTO cuentas (id_cuentas, iban, id_clientes, id_sucursales, tipo, saldo, fecha_apertura, estado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", cuentas)
         insertar(cur, "INSERT INTO tarjetas (id_tarjetas, id_cuentas, numero, tipo, caducidad, limite_diario, estado) VALUES (%s,%s,%s,%s,%s,%s,%s)", tarjetas)
         insertar(cur, "INSERT INTO movimientos (id_movimientos, id_cuentas, id_tarjetas, fecha, tipo, importe, saldo_resultante, concepto) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", movimientos)
+        insertar(cur, "INSERT INTO transferencias (id_transferencias, id_cuentas_origen, iban_destino, beneficiario, importe, concepto, fecha, estado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", transferencias)
+        insertar(cur, "INSERT INTO prestamos (id_prestamos, id_clientes, id_cuentas, id_empleados, importe, tipo_interes, plazo_meses, fecha_inicio, estado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)", prestamos)
         cnx.commit()
     except mysql.connector.Error as e:
         cnx.rollback()
