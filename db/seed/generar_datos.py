@@ -221,7 +221,9 @@ def limpiar(cur):
 def insertar(cur, sql, drows):
     cur.executemany(sql, drows)
     print(f"[SEED] {len(drows)} filas -> {sql.split()[2]}")
-    print(drows)                                        #DEBUG
+    #print(drows)                                       #DEBUG, escupe 7000 lineas a la terminal
+    if DEBUG_MODE:
+        print("        ej:", drows[0])
     return len(drows)
 
 
