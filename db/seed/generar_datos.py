@@ -7,6 +7,7 @@
 # Generador de datos sinteticos de PandaBank. Todo sale de Faker, aqui no
 # hay ni un dato real. Se lanza a mano con el compose levantado:
 #   python db/seed/generar_datos.py
+# OJITO: borra todo lo que haya en las tablas antes de insertar
 
 import os
 import sys
@@ -115,9 +116,77 @@ def gen_clientes(empleados):
     return drows
 
 
+def gen_cuentas(clientes, sucursales):
+    drows = []
+    id_cta = 1
+    for cli in clientes:
+        n = random.choices([1, 2, 3], weights=[70, 25, 5])[0]
+        for _ in range(n):
+            tipo = random.choices(["corriente", "nomina", "ahorro"], weights=[50, 35, 15])[0]
+            apertura = fecha_entre(cli[11], config["fecha_fin"])
+            saldo = round(random.uniform(0, 25000), 2)
+            drows.append((id_cta, fake.iban(), cli[0], random.choice(sucursales)[0], tipo, saldo, apertura, "activa"))
+            id_cta += 1
+    return drows
+
+
+def gen_tarjetas(cuentas):
+    drows = []
+    id_tar = 1
+    for cta in cuentas:
+        if cta[4] == "ahorro":
+            continue                                    #Las de ahorro no llevan tarjeta
+        for _ in range(random.choices([0, 1, 2], weights=[20, 60, 20])[0]):
+            caducidad = fecha_entre(date(2025, 1, 1), date(2030, 12, 31))
+            estado = "caducada" if caducidad < config["fecha_fin"] else "activa"
+            drows.append((id_tar, cta[0], fake.credit_card_number(card_type="visa16"),
+                          random.choice(["debito", "credito"]), caducidad, random.choice([300, 600, 1000]), estado))
+            id_tar += 1
+    return drows
+
+
+CONCEPTOS = {
+    "ingreso":                ["Ingreso en efectivo", "Ingreso cheque", "Bizum recibido"],
+    "reintegro":              ["Reintegro cajero", "Reintegro ventanilla"],
+    "pago_tarjeta":           ["Mercadona", "Amazon", "Gasolinera Repsol", "Zara", "Restaurante", "Farmacia", "Spotify", "Renfe"],
+    "recibo":                 ["Recibo luz", "Recibo agua", "Recibo movil", "Recibo gimnasio", "Seguro hogar"],
+    "nomina":                 ["Nomina"],
+    "comision":               ["Comision mantenimiento"],
+}
+
+
+def gen_movimientos(cuentas, tarjetas):
+    drows = []
+    id_mov = 1
+    for cta in cuentas:
+        saldo = 0
+        n = random.randint(5, 30)
+        fechas = sorted(fecha_entre(cta[6], config["fecha_fin"]) for _ in range(n))
+        for f in fechas:
+            tipo = random.choice(list(CONCEPTOS.keys()))
+            if tipo in ("ingreso", "nomina"):
+                importe = round(random.uniform(50, 2500), 2)
+            else:
+                importe = -round(random.uniform(5, 400), 2)
+            saldo = round(saldo + importe, 2)
+            hora = datetime(f.year, f.month, f.day, random.randint(7, 22), random.randint(0, 59))
+            drows.append((id_mov, cta[0], None, hora, tipo, importe, saldo, random.choice(CONCEPTOS[tipo])))
+            id_mov += 1
+    #TODO: id_tarjetas en los pagos con tarjeta
+    return drows
+
+
 #-------------------------------------------------------------------------
 # INSERTS
 #-------------------------------------------------------------------------
+def limpiar(cur):
+    #Cada vez que se lanza se borra todo y se genera de cero
+    cur.execute("SET FOREIGN_KEY_CHECKS = 0")
+    for tabla in ["auditoria", "prestamos", "movimientos", "transferencias", "tarjetas", "cuentas", "usuarios", "clientes", "empleados", "sucursales"]:
+        cur.execute(f"TRUNCATE TABLE {tabla}")
+    cur.execute("SET FOREIGN_KEY_CHECKS = 1")
+
+
 def insertar(cur, sql, drows):
     cur.executemany(sql, drows)
     print(f"[SEED] {len(drows)} filas -> {sql.split()[2]}")
@@ -134,11 +203,18 @@ def main():
     sucursales = gen_sucursales()
     empleados = gen_empleados(sucursales)
     clientes = gen_clientes(empleados)
+    cuentas = gen_cuentas(clientes, sucursales)
+    tarjetas = gen_tarjetas(cuentas)
+    movimientos = gen_movimientos(cuentas, tarjetas)
 
     try:
+        limpiar(cur)
         insertar(cur, "INSERT INTO sucursales (id_sucursales, codigo, nombre, direccion, ciudad, telefono) VALUES (%s,%s,%s,%s,%s,%s)", sucursales)
         insertar(cur, "INSERT INTO empleados (id_empleados, id_sucursales, dni, nombre, apellidos, correo, telefono, puesto, salario, fecha_alta) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", empleados)
         insertar(cur, "INSERT INTO clientes (id_clientes, dni, nombre, apellidos, fecha_nacimiento, correo, telefono, direccion, ciudad, codigo_postal, id_empleados, fecha_alta) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", clientes)
+        insertar(cur, "INSERT INTO cuentas (id_cuentas, iban, id_clientes, id_sucursales, tipo, saldo, fecha_apertura, estado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", cuentas)
+        insertar(cur, "INSERT INTO tarjetas (id_tarjetas, id_cuentas, numero, tipo, caducidad, limite_diario, estado) VALUES (%s,%s,%s,%s,%s,%s,%s)", tarjetas)
+        insertar(cur, "INSERT INTO movimientos (id_movimientos, id_cuentas, id_tarjetas, fecha, tipo, importe, saldo_resultante, concepto) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", movimientos)
         cnx.commit()
     except mysql.connector.Error as e:
         cnx.rollback()
