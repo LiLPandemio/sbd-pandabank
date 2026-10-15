@@ -4,7 +4,8 @@
 # |              adria.vidosa@estudiant.enti.cat                          |
 # |  @project    sbd-pandabank                                            |
 # +-----------------------------------------------------------------------+
-# Stack de PandaBank. De momento solo la BD, la app vendra en M3
+# Stack de PandaBank: la BD + un contenedor que carga los datos sinteticos.
+# La app vendra en M3
 
 services:
   db:
@@ -28,6 +29,21 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  seed:
+    build:
+      context: .
+      dockerfile: db/seed/Dockerfile
+    environment:
+      DB_HOST: db                                       #Nombre del servicio, dentro de la red de docker
+      DB_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy                      #Hasta que mysql no este fresco lechuga no arranca
+    restart: "no"                                       #Se ejecuta una vez y muere
 
 volumes:
   db_data:

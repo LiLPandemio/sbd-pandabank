@@ -1,0 +1,7 @@
+# que no se cuele nada raro en la imagen del seed, sobre todo el .env
+.env
+.git
+venv
+.venv
+__pycache__
+docs
