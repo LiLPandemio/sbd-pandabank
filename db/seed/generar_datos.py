@@ -31,6 +31,8 @@ config["locale"]          = "es_ES"
 config["n_clientes"]      = 300
 config["n_transferencias"] = 600
 config["n_prestamos"]     = 80
+config["entidad"]         = "9026"                      #Codigo de entidad de PandaBank (inventado)
+config["bin"]             = "402026"                    #BIN de las tarjetas (inventado)
 config["inicio_movs"]     = date(2025, 10, 1)           #Migracion al sistema nuevo, antes no hay movimientos
 config["fecha_fin"]       = date(2026, 10, 12)          #Los datos llegan hasta aqui
 
@@ -62,6 +64,50 @@ def sin_tildes(txt):
     #Para usuarios y correos, "Begoña Gómez" -> "begona.gomez"
     txt = unicodedata.normalize("NFKD", txt).encode("ascii", "ignore").decode("ascii")
     return txt.lower().replace(" ", "")
+
+
+def calcular_dc(entidad, oficina, num_cuenta):
+    #Digitos de control del CCC de toda la vida, pesos 1,2,4,8,5,10,9,7,3,6
+    pesos = [1, 2, 4, 8, 5, 10, 9, 7, 3, 6]
+
+    def digito(cifras):
+        resto = 11 - sum(int(c) * p for c, p in zip(cifras, pesos)) % 11
+        return 0 if resto == 11 else 1 if resto == 10 else resto
+
+    return f"{digito('00' + entidad + oficina)}{digito(num_cuenta)}"
+
+
+IBANS_USADOS = set()
+
+
+def generar_iban(oficina):
+    #ES + 2 digitos IBAN + entidad + oficina + DC + 10 digitos de cuenta
+    while True:
+        num_cuenta = f"{random.randint(0, 9999999999):010d}"
+        ccc = config["entidad"] + oficina + calcular_dc(config["entidad"], oficina, num_cuenta) + num_cuenta
+        resto = int(ccc + "142800") % 97                #"ES00" al final, E=14 S=28
+        iban = f"ES{98 - resto:02d}{ccc}"
+        if iban not in IBANS_USADOS:
+            IBANS_USADOS.add(iban)
+            return iban
+
+
+def digito_luhn(num):
+    total = 0
+    for i, c in enumerate(reversed(num)):
+        d = int(c)
+        if i % 2 == 0:                                  #Desde la derecha se doblan las posiciones pares
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    return (10 - total % 10) % 10
+
+
+def generar_pan():
+    #BIN de PandaBank + 9 digitos + digito Luhn = 16
+    base = config["bin"] + "".join(str(random.randint(0, 9)) for _ in range(9))
+    return base + str(digito_luhn(base))
 
 
 def fecha_entre(desde, hasta):
@@ -124,6 +170,7 @@ def gen_cuentas(clientes, sucursales):
     #El saldo ya NO se inventa aqui, sale de simular_movimientos()
     drows = []
     id_cta = 1
+    oficinas = {suc[0]: suc[1] for suc in sucursales}
     for cli in clientes:
         n = random.choices([1, 2, 3], weights=[70, 25, 5])[0]
         for _ in range(n):
@@ -131,7 +178,10 @@ def gen_cuentas(clientes, sucursales):
             apertura = fecha_entre(cli[11], config["fecha_fin"] - timedelta(days=20))
             estado = random.choices(["activa", "bloqueada"], weights=[97, 3])[0]
             #saldo = round(random.uniform(0, 25000), 2)     #ADIOS, no cuadraba con nada
-            drows.append([id_cta, fake.iban(), cli[0], random.choice(sucursales)[0], tipo, 0, apertura, estado])
+            id_suc = random.choice(sucursales)[0]
+            #iban = fake.iban()                         #ADIOS, salian IBAN de 400 bancos distintos
+            iban = generar_iban(oficinas[id_suc])
+            drows.append([id_cta, iban, cli[0], id_suc, tipo, 0, apertura, estado])
             id_cta += 1
     return drows
 
@@ -148,7 +198,7 @@ def gen_tarjetas(cuentas):
                 estado = "caducada"
             else:
                 estado = random.choices(["activa", "bloqueada"], weights=[95, 5])[0]
-            drows.append((id_tar, cta[0], fake.credit_card_number(card_type="visa16"),
+            drows.append((id_tar, cta[0], generar_pan(),
                           random.choice(["debito", "credito"]), caducidad, random.choice([300, 600, 1000]), estado))
             id_tar += 1
     return drows
@@ -240,10 +290,11 @@ def gen_eventos(cuentas, tarjetas):
     return eventos
 
 
-def gen_transferencias(cuentas):
+def gen_transferencias(cuentas, clientes):
     #Las transferencias tambien son eventos, el estado final se decide al simular
     drows, eventos = [], []
     origenes = [c for c in cuentas if c[4] != "ahorro" and c[7] == "activa"]
+    destinos = [c for c in cuentas if c[7] == "activa"]
     for i in range(1, config["n_transferencias"] + 1):
         cta = random.choice(origenes)
         f = hora_random(fecha_entre(max(cta[6], config["inicio_movs"]), config["fecha_fin"]), 7, 23)
@@ -254,7 +305,17 @@ def gen_transferencias(cuentas):
         else:
             estado = "completada"
             eventos.append((f, 1, cta[0], "transferencia_emitida", -importe, "Transferencia: " + concepto, None, i))
-        drows.append([i, cta[0], fake.iban(), fake.name(), importe, concepto, f, estado])
+
+        dest = random.choice(destinos) if random.random() < 0.30 else None
+        if dest and dest[0] != cta[0] and dest[6] <= f.date():
+            #Transferencia interna, a otra cuenta de PandaBank
+            titular = clientes[dest[2] - 1]
+            iban_dest, beneficiario = dest[1], f"{titular[2]} {titular[3]}"
+            if estado == "completada":
+                eventos.append((f, 2, dest[0], "transferencia_recibida", importe, "Transferencia recibida: " + concepto, None, i))
+        else:
+            iban_dest, beneficiario = fake.iban(), fake.name()      #Otro banco, este si con fake.iban()
+        drows.append([i, cta[0], iban_dest, beneficiario, importe, concepto, f, estado])
     return drows, eventos
 
 
@@ -287,6 +348,8 @@ def simular_movimientos(cuentas, transferencias, eventos):
             if id_transf:
                 transf[id_transf][7] = "rechazada"
             continue
+        if tipo == "transferencia_recibida" and transf[id_transf][7] == "rechazada":
+            continue                                    #Si el origen no tenia pasta no llega nada
         saldos[id_cta] += importe
         drows.append((id_mov, id_cta, id_tar, id_transf, f, tipo, cent(importe), cent(saldos[id_cta]), concepto))
         id_mov += 1
@@ -333,7 +396,7 @@ def main():
     cuentas = gen_cuentas(clientes, sucursales)
     tarjetas = gen_tarjetas(cuentas)
     eventos = gen_eventos(cuentas, tarjetas)
-    transferencias, ev_transf = gen_transferencias(cuentas)
+    transferencias, ev_transf = gen_transferencias(cuentas, clientes)
     prestamos, ev_prest = gen_prestamos(clientes, cuentas, empleados)
     movimientos = simular_movimientos(cuentas, transferencias, eventos + ev_transf + ev_prest)
     #print(len(eventos), len(ev_transf), len(ev_prest))
