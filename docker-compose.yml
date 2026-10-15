@@ -18,7 +18,8 @@ services:
       TZ: Europe/Madrid
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
     ports:
-      - "3306:3306"
+      # puerto del host configurable en el .env, si no hay nada usa el 3306
+      - "${MYSQL_PORT:-3306}:3306"
     volumes:
       - db_data:/var/lib/mysql
       - ./db/init:/docker-entrypoint-initdb.d:ro       #OJITO: solo se ejecutan con el volumen VACIO

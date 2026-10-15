@@ -35,7 +35,7 @@ config["fecha_fin"]       = date(2026, 10, 12)          #Los datos llegan hasta 
 #Database configuration
 database = {}
 database["host"]          = os.getenv("DB_HOST", "127.0.0.1")
-database["port"]          = int(os.getenv("DB_PORT", "3306"))
+database["port"]          = int(os.getenv("DB_PORT", os.getenv("MYSQL_PORT", "3306")))  # MYSQL_PORT del .env
 database["user"]          = os.getenv("MYSQL_USER")     #NUNCA root
 database["password"]      = os.getenv("MYSQL_PASSWORD")
 database["database"]      = os.getenv("MYSQL_DATABASE", "pandabank")
