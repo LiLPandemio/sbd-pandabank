@@ -14,6 +14,7 @@ import sys
 import random
 import unicodedata
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 import mysql.connector
 from faker import Faker
@@ -30,6 +31,7 @@ config["locale"]          = "es_ES"
 config["n_clientes"]      = 300
 config["n_transferencias"] = 600
 config["n_prestamos"]     = 80
+config["inicio_movs"]     = date(2025, 10, 1)           #Migracion al sistema nuevo, antes no hay movimientos
 config["fecha_fin"]       = date(2026, 10, 12)          #Los datos llegan hasta aqui
 
 #Database configuration
@@ -119,15 +121,17 @@ def gen_clientes(empleados):
 
 
 def gen_cuentas(clientes, sucursales):
+    #El saldo ya NO se inventa aqui, sale de simular_movimientos()
     drows = []
     id_cta = 1
     for cli in clientes:
         n = random.choices([1, 2, 3], weights=[70, 25, 5])[0]
         for _ in range(n):
             tipo = random.choices(["corriente", "nomina", "ahorro"], weights=[50, 35, 15])[0]
-            apertura = fecha_entre(cli[11], config["fecha_fin"])
-            saldo = round(random.uniform(0, 25000), 2)
-            drows.append((id_cta, fake.iban(), cli[0], random.choice(sucursales)[0], tipo, saldo, apertura, "activa"))
+            apertura = fecha_entre(cli[11], config["fecha_fin"] - timedelta(days=20))
+            estado = random.choices(["activa", "bloqueada"], weights=[97, 3])[0]
+            #saldo = round(random.uniform(0, 25000), 2)     #ADIOS, no cuadraba con nada
+            drows.append([id_cta, fake.iban(), cli[0], random.choice(sucursales)[0], tipo, 0, apertura, estado])
             id_cta += 1
     return drows
 
@@ -139,12 +143,24 @@ def gen_tarjetas(cuentas):
         if cta[4] == "ahorro":
             continue                                    #Las de ahorro no llevan tarjeta
         for _ in range(random.choices([0, 1, 2], weights=[20, 60, 20])[0]):
-            caducidad = fecha_entre(date(2025, 1, 1), date(2030, 12, 31))
-            estado = "caducada" if caducidad < config["fecha_fin"] else "activa"
+            caducidad = fin_de_mes(fecha_entre(date(2025, 11, 1), date(2030, 12, 31)))
+            if caducidad < config["fecha_fin"]:
+                estado = "caducada"
+            else:
+                estado = random.choices(["activa", "bloqueada"], weights=[95, 5])[0]
             drows.append((id_tar, cta[0], fake.credit_card_number(card_type="visa16"),
                           random.choice(["debito", "credito"]), caducidad, random.choice([300, 600, 1000]), estado))
             id_tar += 1
     return drows
+
+
+def fin_de_mes(f):
+    siguiente = date(f.year + (f.month // 12), f.month % 12 + 1, 1)
+    return siguiente - timedelta(days=1)
+
+
+def hora_random(f, desde=7, hasta=22):
+    return datetime(f.year, f.month, f.day, random.randint(desde, hasta), random.randint(0, 59), random.randint(0, 59))
 
 
 CONCEPTOS = {
@@ -155,56 +171,134 @@ CONCEPTOS = {
     "nomina":                 ["Nomina"],
     "comision":               ["Comision mantenimiento"],
 }
-
-
-def gen_movimientos(cuentas, tarjetas):
-    drows = []
-    id_mov = 1
-    for cta in cuentas:
-        saldo = 0
-        n = random.randint(5, 30)
-        fechas = sorted(fecha_entre(cta[6], config["fecha_fin"]) for _ in range(n))
-        for f in fechas:
-            tipo = random.choice(list(CONCEPTOS.keys()))
-            if tipo in ("ingreso", "nomina"):
-                importe = round(random.uniform(50, 2500), 2)
-            else:
-                importe = -round(random.uniform(5, 400), 2)
-            saldo = round(saldo + importe, 2)
-            hora = datetime(f.year, f.month, f.day, random.randint(7, 22), random.randint(0, 59))
-            drows.append((id_mov, cta[0], None, hora, tipo, importe, saldo, random.choice(CONCEPTOS[tipo])))
-            id_mov += 1
-    #TODO: id_tarjetas en los pagos con tarjeta
-    return drows
-
-
+IMPORTES = {                                            #En CENTIMOS, (min, max)
+    "ingreso":                (2000, 60000),
+    "reintegro":              (2000, 30000),
+    "pago_tarjeta":           (300, 18000),
+    "recibo":                 (1500, 15000),
+    "comision":               (200, 1500),
+}
 CONCEPTOS_TRANSF = ["Alquiler", "Pago piso", "Cena", "Regalo", "Devolucion", "Factura", "Viaje", "Clases", "Varios"]
 
 
+def gen_eventos(cuentas, tarjetas):
+    #Genera todo lo que le pasa a cada cuenta SIN aplicar saldos todavia.
+    #Evento = (fecha, orden, id_cuenta, tipo, importe_centimos, concepto, id_tarjeta, id_transferencia)
+    eventos = []
+    tarjetas_cta = {}
+    for t in tarjetas:
+        tarjetas_cta.setdefault(t[1], []).append(t)
+
+    for cta in cuentas:
+        id_cta, tipo_cta, apertura = cta[0], cta[4], cta[6]
+        inicio = max(apertura, config["inicio_movs"])
+        if apertura < config["inicio_movs"]:
+            #Cuenta de antes de la migracion, entra con el saldo que tenia en el sistema viejo
+            tope = 3000000 if tipo_cta == "ahorro" else 800000
+            eventos.append((datetime(inicio.year, inicio.month, inicio.day, 0, 5), 0, id_cta, "ingreso",
+                            random.randint(10000, tope), "Saldo migrado sistema anterior", None, None))
+        else:
+            eventos.append((hora_random(inicio, 9, 14), 0, id_cta, "ingreso",
+                            random.randint(5000, 300000), "Ingreso apertura de cuenta", None, None))
+
+        meses = max(1, (config["fecha_fin"] - inicio).days // 30)
+        if tipo_cta == "ahorro":
+            n = random.randint(1, 4)
+            tipos = ["ingreso"] * 3 + ["reintegro"]
+        else:
+            n = int(meses * random.uniform(1.0, 2.5))
+            tipos = ["pago_tarjeta"] * 4 + ["recibo"] * 3 + ["reintegro"] * 2 + ["ingreso"] * 2 + ["comision"]
+
+        for _ in range(n):
+            tipo = random.choice(tipos)
+            f = hora_random(fecha_entre(inicio, config["fecha_fin"]))
+            id_tar = None
+            if tipo == "pago_tarjeta":
+                validas = [t for t in tarjetas_cta.get(id_cta, []) if t[6] != "bloqueada" and t[4] >= f.date()]
+                if not validas:
+                    tipo = "recibo"                     #Sin tarjeta buena no hay pago con tarjeta
+                else:
+                    id_tar = random.choice(validas)[0]
+            importe = random.randint(*IMPORTES[tipo])
+            if tipo != "ingreso":
+                importe = -importe
+            eventos.append((f, 0, id_cta, tipo, importe, random.choice(CONCEPTOS[tipo]), id_tar, None))
+
+        if tipo_cta == "nomina":
+            sueldo = random.randint(110000, 320000)    #Cada cuenta cobra siempre lo mismo
+            empresa = fake.company()
+            vivienda = random.choice(["Recibo alquiler", "Recibo hipoteca"])
+            cuota = int(sueldo * random.uniform(0.30, 0.50))
+            f = date(inicio.year, inicio.month, 28)
+            while f <= config["fecha_fin"]:
+                if f >= inicio:
+                    eventos.append((datetime(f.year, f.month, f.day, 6, 0), 0, id_cta, "nomina", sueldo, "Nomina " + empresa, None, None))
+                    pago = f + timedelta(days=6)        #El alquiler/hipoteca a primeros del mes siguiente
+                    if pago <= config["fecha_fin"]:
+                        eventos.append((datetime(pago.year, pago.month, pago.day, 7, 30), 0, id_cta, "recibo", -cuota, vivienda, None, None))
+                f = date(f.year + (f.month // 12), f.month % 12 + 1, 28)
+    return eventos
+
+
 def gen_transferencias(cuentas):
-    drows = []
-    origenes = [c for c in cuentas if c[4] != "ahorro"]
+    #Las transferencias tambien son eventos, el estado final se decide al simular
+    drows, eventos = [], []
+    origenes = [c for c in cuentas if c[4] != "ahorro" and c[7] == "activa"]
     for i in range(1, config["n_transferencias"] + 1):
         cta = random.choice(origenes)
-        f = fecha_entre(cta[6], config["fecha_fin"])
-        hora = datetime(f.year, f.month, f.day, random.randint(7, 23), random.randint(0, 59))
-        estado = random.choices(["completada", "rechazada", "pendiente"], weights=[90, 5, 5])[0]
-        drows.append((i, cta[0], fake.iban(), fake.name(), round(random.uniform(10, 1500), 2),
-                      random.choice(CONCEPTOS_TRANSF), hora, estado))
-    return drows
+        f = hora_random(fecha_entre(max(cta[6], config["inicio_movs"]), config["fecha_fin"]), 7, 23)
+        importe = random.randint(1000, 90000)
+        concepto = random.choice(CONCEPTOS_TRANSF)
+        if f.date() > config["fecha_fin"] - timedelta(days=2):
+            estado = "pendiente"                        #Las de los ultimos 2 dias aun no se han ejecutado
+        else:
+            estado = "completada"
+            eventos.append((f, 1, cta[0], "transferencia_emitida", -importe, "Transferencia: " + concepto, None, i))
+        drows.append([i, cta[0], fake.iban(), fake.name(), importe, concepto, f, estado])
+    return drows, eventos
 
 
 def gen_prestamos(clientes, cuentas, empleados):
-    drows = []
+    drows, eventos = [], []
     tramitan = [e[0] for e in empleados if e[7] in ("gestor", "director")]
     for i in range(1, config["n_prestamos"] + 1):
         cta = random.choice(cuentas)
-        drows.append((i, cta[2], cta[0], random.choice(tramitan),
-                      random.choice([3000, 6000, 10000, 15000, 20000, 30000, 45000, 60000]),
-                      round(random.uniform(3.5, 9.5), 3), random.choice([12, 24, 36, 48, 60, 84, 120]),
-                      fecha_entre(date(2018, 1, 1), config["fecha_fin"]),
-                      random.choices(["estudio", "aprobado", "denegado", "amortizado"], weights=[10, 55, 15, 20])[0]))
+        inicio = fecha_entre(max(cta[6], date(2018, 1, 1)), config["fecha_fin"])    #Nunca antes de abrir la cuenta
+        importe = random.choice([3000, 6000, 10000, 15000, 20000, 30000, 45000, 60000])
+        estado = random.choices(["estudio", "aprobado", "denegado", "amortizado"], weights=[10, 55, 15, 20])[0]
+        drows.append((i, cta[2], cta[0], random.choice(tramitan), importe,
+                      round(random.uniform(3.5, 9.5), 3), random.choice([12, 24, 36, 48, 60, 84, 120]), inicio, estado))
+        if estado == "aprobado" and inicio >= config["inicio_movs"]:
+            eventos.append((datetime(inicio.year, inicio.month, inicio.day, 8, 0), 0, cta[0], "ingreso",
+                            importe * 100, f"Abono prestamo {i}", None, None))
+        #TODO: cuotas mensuales del prestamo, de momento no
+    return drows, eventos
+
+
+def simular_movimientos(cuentas, transferencias, eventos):
+    #Se aplican TODOS los eventos en orden de fecha. Si un cargo deja la cuenta
+    #en negativo no se hace (y si es una transferencia queda rechazada)
+    saldos = {c[0]: 0 for c in cuentas}                 #Todo en centimos para no liarla con los float
+    transf = {t[0]: t for t in transferencias}
+    drows = []
+    id_mov = 1
+    for f, orden, id_cta, tipo, importe, concepto, id_tar, id_transf in sorted(eventos, key=lambda e: (e[0], e[1])):
+        if importe < 0 and saldos[id_cta] + importe < 0:
+            if id_transf:
+                transf[id_transf][7] = "rechazada"
+            continue
+        saldos[id_cta] += importe
+        drows.append((id_mov, id_cta, id_tar, id_transf, f, tipo, cent(importe), cent(saldos[id_cta]), concepto))
+        id_mov += 1
+    for cta in cuentas:
+        cta[5] = cent(saldos[cta[0]])
+    for t in transferencias:
+        t[4] = cent(t[4])
     return drows
+
+
+def cent(c):
+    return Decimal(c) / 100
 
 
 #-------------------------------------------------------------------------
@@ -238,9 +332,11 @@ def main():
     clientes = gen_clientes(empleados)
     cuentas = gen_cuentas(clientes, sucursales)
     tarjetas = gen_tarjetas(cuentas)
-    movimientos = gen_movimientos(cuentas, tarjetas)
-    transferencias = gen_transferencias(cuentas)
-    prestamos = gen_prestamos(clientes, cuentas, empleados)
+    eventos = gen_eventos(cuentas, tarjetas)
+    transferencias, ev_transf = gen_transferencias(cuentas)
+    prestamos, ev_prest = gen_prestamos(clientes, cuentas, empleados)
+    movimientos = simular_movimientos(cuentas, transferencias, eventos + ev_transf + ev_prest)
+    #print(len(eventos), len(ev_transf), len(ev_prest))
 
     try:
         limpiar(cur)
@@ -249,8 +345,8 @@ def main():
         insertar(cur, "INSERT INTO clientes (id_clientes, dni, nombre, apellidos, fecha_nacimiento, correo, telefono, direccion, ciudad, codigo_postal, id_empleados, fecha_alta) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", clientes)
         insertar(cur, "INSERT INTO cuentas (id_cuentas, iban, id_clientes, id_sucursales, tipo, saldo, fecha_apertura, estado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", cuentas)
         insertar(cur, "INSERT INTO tarjetas (id_tarjetas, id_cuentas, numero, tipo, caducidad, limite_diario, estado) VALUES (%s,%s,%s,%s,%s,%s,%s)", tarjetas)
-        insertar(cur, "INSERT INTO movimientos (id_movimientos, id_cuentas, id_tarjetas, fecha, tipo, importe, saldo_resultante, concepto) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", movimientos)
         insertar(cur, "INSERT INTO transferencias (id_transferencias, id_cuentas_origen, iban_destino, beneficiario, importe, concepto, fecha, estado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", transferencias)
+        insertar(cur, "INSERT INTO movimientos (id_movimientos, id_cuentas, id_tarjetas, id_transferencias, fecha, tipo, importe, saldo_resultante, concepto) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)", movimientos)
         insertar(cur, "INSERT INTO prestamos (id_prestamos, id_clientes, id_cuentas, id_empleados, importe, tipo_interes, plazo_meses, fecha_inicio, estado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)", prestamos)
         cnx.commit()
     except mysql.connector.Error as e:

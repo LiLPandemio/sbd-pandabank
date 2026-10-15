@@ -95,7 +95,8 @@ CREATE TABLE cuentas (
     fecha_apertura    DATE          NOT NULL COMMENT 'INTERNO',
     estado            ENUM('activa','bloqueada','cancelada') NOT NULL DEFAULT 'activa' COMMENT 'INTERNO',
     CONSTRAINT fk_cuentas_clientes   FOREIGN KEY (id_clientes)   REFERENCES clientes(id_clientes),
-    CONSTRAINT fk_cuentas_sucursales FOREIGN KEY (id_sucursales) REFERENCES sucursales(id_sucursales)
+    CONSTRAINT fk_cuentas_sucursales FOREIGN KEY (id_sucursales) REFERENCES sucursales(id_sucursales),
+    CONSTRAINT chk_cuentas_saldo CHECK (saldo >= 0)     #Sin descubiertos, que no vuelva a pasar lo del seed v1
 ) ENGINE=InnoDB COMMENT='CONFIDENCIAL';
 
 #-------------------------------------------------------------------------
@@ -136,6 +137,7 @@ CREATE TABLE movimientos (
     id_movimientos    BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY COMMENT 'INTERNO',
     id_cuentas        INT UNSIGNED  NOT NULL COMMENT 'INTERNO',
     id_tarjetas       INT UNSIGNED  NULL COMMENT 'INTERNO',             #Solo si es pago con tarjeta
+    id_transferencias INT UNSIGNED  NULL,             #Solo si viene de una transferencia
     fecha             DATETIME      NOT NULL COMMENT 'CONFIDENCIAL (financiero)',
     tipo              ENUM('ingreso','reintegro','transferencia_emitida','transferencia_recibida','pago_tarjeta','recibo','nomina','comision') NOT NULL COMMENT 'CONFIDENCIAL (financiero)',
     importe           DECIMAL(12,2) NOT NULL COMMENT 'CONFIDENCIAL (financiero)',         #Negativo = cargo, positivo = abono
@@ -143,6 +145,8 @@ CREATE TABLE movimientos (
     concepto          VARCHAR(140)  NOT NULL COMMENT 'CONFIDENCIAL (financiero)',
     CONSTRAINT fk_mov_cuentas  FOREIGN KEY (id_cuentas)  REFERENCES cuentas(id_cuentas),
     CONSTRAINT fk_mov_tarjetas FOREIGN KEY (id_tarjetas) REFERENCES tarjetas(id_tarjetas),
+    CONSTRAINT fk_mov_transf   FOREIGN KEY (id_transferencias) REFERENCES transferencias(id_transferencias),
+    CONSTRAINT chk_mov_saldo   CHECK (saldo_resultante >= 0),
     INDEX idx_mov_cuenta_fecha (id_cuentas, fecha)
 ) ENGINE=InnoDB COMMENT='CONFIDENCIAL';
 
