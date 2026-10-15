@@ -1,0 +1,30 @@
+notas para el modelo de amenazas M0 (adria)
+
+activos que veo
+- clientes: dni, direccion, telf, fecha nacimiento etc
+- cuentas + saldo + movimientos, lo mas gordo
+- tarjetas, el numero esta en claro de momento (marc lo tiene apuntado)
+- transferencias, iban destino de otros bancos
+- usuarios de la app, mirar como guarda marc las pass
+- auditoria
+- el contenedor de mysql y el volumen
+- el .env con las pass de root y de la app
+- backups, aun no hay (M4)
+
+amenazas que se me ocurren
+- sqli en el login o en alguna busqueda de la app (es M3 pero apuntarlo ya)
+- un gestor mirando cuentas que no son suyas, rollo cotilleo
+- transferencia a medias si peta en medio, se descuenta y no llega
+- dos operaciones a la vez sobre la misma cuenta y saldo negativo
+- root con la pass del .env y el puerto abierto a todo
+- el usuario de la app tiene ALL sobre la bd, si hay sqli puede hacer DROP
+- perder el volumen = perder el banco xD
+- alguien borrando o tocando la auditoria
+- fuerza bruta contra el login
+- subir el .env sin querer al repo
+- errores de mysql que salgan en pantalla con la query
+
+pendiente
+- probabilidad x impacto del 1 al 3 como en clase
+- clasificacion: publico / interno / confidencial / restringido, ponerlo en la bd?
+- preguntar a marc si guardamos cvv -> NO, ya lo pone en el schema
