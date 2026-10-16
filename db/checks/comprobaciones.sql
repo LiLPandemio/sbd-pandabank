@@ -3,6 +3,7 @@
 --   docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" pandabank' < db/checks/comprobaciones.sql
 -- todo lo que pone "tiene que dar 0" si da otra cosa hay algo mal en el seed
 -- 15/10: con el seed de ahora sale casi todo mal (saldos negativos, iban de 400 bancos distintos etc), avisado a marc
+-- 16/10: con lo que ha cambiado marc ya sale todo bien
 
 -- filas por tabla
 SELECT 'sucursales' AS tabla, COUNT(*) AS filas FROM sucursales
@@ -42,6 +43,38 @@ SELECT COUNT(*) AS pagos_sin_tarjeta FROM movimientos WHERE tipo = 'pago_tarjeta
 -- transferencias completadas vs movimientos de transferencia emitida (tienen que ser iguales)
 SELECT (SELECT COUNT(*) FROM transferencias WHERE estado = 'completada') AS transf_completadas,
        (SELECT COUNT(*) FROM movimientos WHERE tipo = 'transferencia_emitida') AS mov_transf_emitida;
+
+-- transferencias completadas sin su movimiento de cargo en la cuenta origen (tiene que dar 0)
+SELECT COUNT(*) AS completadas_sin_cargo
+FROM transferencias t
+WHERE t.estado = 'completada'
+  AND NOT EXISTS (SELECT 1 FROM movimientos m
+                  WHERE m.id_transferencias = t.id_transferencias
+                    AND m.id_cuentas = t.id_cuentas_origen
+                    AND m.importe = -t.importe);
+
+-- transferencias internas completadas (destino es un iban nuestro) sin el abono en destino (tiene que dar 0)
+SELECT COUNT(*) AS internas_sin_abono
+FROM transferencias t
+JOIN cuentas d ON d.iban = t.iban_destino
+WHERE t.estado = 'completada'
+  AND NOT EXISTS (SELECT 1 FROM movimientos m
+                  WHERE m.id_transferencias = t.id_transferencias
+                    AND m.id_cuentas = d.id_cuentas
+                    AND m.importe = t.importe);
+
+-- rechazadas o pendientes que han movido dinero (tiene que dar 0)
+SELECT COUNT(*) AS no_completadas_con_movimiento
+FROM transferencias t
+JOIN movimientos m ON m.id_transferencias = t.id_transferencias
+WHERE t.estado <> 'completada';
+
+-- pagos con tarjeta caducada o con tarjeta de otra cuenta (tiene que dar 0)
+-- ojo con el DATE(), la tarjeta vale todo el dia de la caducidad. sin el DATE salia 1 falso positivo (pago el mismo dia a las 17h)
+SELECT COUNT(*) AS pagos_tarjeta_raros
+FROM movimientos m
+JOIN tarjetas t ON t.id_tarjetas = m.id_tarjetas
+WHERE DATE(m.fecha) > t.caducidad OR t.id_cuentas <> m.id_cuentas;
 
 -- todas las cuentas tendrian que ser del mismo banco (codigo de entidad, posiciones 5-8 del iban)
 SELECT COUNT(DISTINCT SUBSTRING(iban, 5, 4)) AS entidades_distintas FROM cuentas;

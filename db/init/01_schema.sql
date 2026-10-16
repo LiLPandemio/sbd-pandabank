@@ -137,7 +137,7 @@ CREATE TABLE movimientos (
     id_movimientos    BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY COMMENT 'INTERNO',
     id_cuentas        INT UNSIGNED  NOT NULL COMMENT 'INTERNO',
     id_tarjetas       INT UNSIGNED  NULL COMMENT 'INTERNO',             #Solo si es pago con tarjeta
-    id_transferencias INT UNSIGNED  NULL,             #Solo si viene de una transferencia
+    id_transferencias INT UNSIGNED  NULL COMMENT 'INTERNO',             #Solo si viene de una transferencia
     fecha             DATETIME      NOT NULL COMMENT 'CONFIDENCIAL (financiero)',
     tipo              ENUM('ingreso','reintegro','transferencia_emitida','transferencia_recibida','pago_tarjeta','recibo','nomina','comision') NOT NULL COMMENT 'CONFIDENCIAL (financiero)',
     importe           DECIMAL(12,2) NOT NULL COMMENT 'CONFIDENCIAL (financiero)',         #Negativo = cargo, positivo = abono
