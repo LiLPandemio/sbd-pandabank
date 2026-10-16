@@ -78,8 +78,10 @@ CREATE TABLE usuarios (
     intentos_fallidos TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'INTERNO',
     ultimo_login      DATETIME      NULL COMMENT 'CONFIDENCIAL (actividad)',
     fecha_creacion    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'INTERNO',
-    CONSTRAINT fk_usuarios_clientes  FOREIGN KEY (id_clientes)  REFERENCES clientes(id_clientes)   ON DELETE SET NULL,
-    CONSTRAINT fk_usuarios_empleados FOREIGN KEY (id_empleados) REFERENCES empleados(id_empleados) ON DELETE SET NULL,
+    #NADA de ON DELETE SET NULL: si la FK tiene accion MySQL no deja usar la columna en el CHECK (error 3823)
+    #y en un banco no se borra un cliente con usuario sin mas, primero se da de baja el usuario
+    CONSTRAINT fk_usuarios_clientes  FOREIGN KEY (id_clientes)  REFERENCES clientes(id_clientes),
+    CONSTRAINT fk_usuarios_empleados FOREIGN KEY (id_empleados) REFERENCES empleados(id_empleados),
     CONSTRAINT uq_usuarios_cliente  UNIQUE (id_clientes),           #Un usuario por persona
     CONSTRAINT uq_usuarios_empleado UNIQUE (id_empleados),
     CONSTRAINT chk_usuarios_tipo CHECK (                            #O eres cliente O eres empleado, las dos cosas no
