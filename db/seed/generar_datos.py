@@ -12,6 +12,8 @@
 import os
 import sys
 import random
+import hashlib
+import secrets
 import unicodedata
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -35,6 +37,7 @@ config["entidad"]         = "9026"                      #Codigo de entidad de Pa
 config["bin"]             = "402026"                    #BIN de las tarjetas (inventado)
 config["inicio_movs"]     = date(2025, 10, 1)           #Migracion al sistema nuevo, antes no hay movimientos
 config["fecha_fin"]       = date(2026, 10, 12)          #Los datos llegan hasta aqui
+config["demo_password"]   = os.getenv("DEMO_PASSWORD")  #Pass de los 4 usuarios demo, sale del .env
 
 #Database configuration
 database = {}
@@ -364,6 +367,53 @@ def cent(c):
     return Decimal(c) / 100
 
 
+def hashear(password):
+    #TODO: M3 -> bcrypt con salt. sha256 a pelo NO VALE para contraseñas, esto es temporal
+    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+
+
+def gen_usuarios(clientes, empleados):
+    #Todos los empleados tienen usuario, los clientes casi todos (banca online)
+    #Los 4 usuarios demo son los primeros de cada rol, con la pass del .env
+    drows = []
+    usados = set()
+    rol_puesto = {"sistemas": "admin", "auditor": "auditor", "director": "empleado", "gestor": "empleado", "cajero": "empleado"}
+    demos = {"admin": "admin.demo", "auditor": "auditor.demo", "empleado": "empleado.demo", "cliente": "cliente.demo"}
+    id_usr = 1
+
+    for emp in empleados:
+        rol = rol_puesto[emp[7]]
+        usuario = demos.pop(rol, None)
+        if usuario:
+            password = config["demo_password"]
+        else:
+            usuario = f"{sin_tildes(emp[3])[0]}{sin_tildes(emp[4].split()[0])}{emp[0]}"   #mledesma1
+            password = secrets.token_urlsafe(16)        #Nadie la sabe y nadie la necesita
+        usados.add(usuario)
+        alta = datetime.combine(max(emp[9], config["inicio_movs"]), datetime.min.time())
+        drows.append((id_usr, usuario, hashear(password), rol, None, emp[0], 1, alta))
+        id_usr += 1
+
+    for cli in clientes:
+        if cli[0] != 1 and random.random() > 0.85:
+            continue                                    #Sin banca online
+        usuario = demos.pop("cliente", None)
+        if usuario:
+            password = config["demo_password"]
+        else:
+            while True:
+                usuario = f"{sin_tildes(cli[2])}.{sin_tildes(cli[3].split()[0])}{random.randint(1, 999)}"[:50]
+                if usuario not in usados:
+                    break
+            password = secrets.token_urlsafe(16)
+        usados.add(usuario)
+        activo = random.choices([1, 0], weights=[97, 3])[0]
+        alta = datetime.combine(max(cli[11], config["inicio_movs"]), datetime.min.time())
+        drows.append((id_usr, usuario, hashear(password), "cliente", cli[0], None, activo, alta))
+        id_usr += 1
+    return drows
+
+
 #-------------------------------------------------------------------------
 # INSERTS
 #-------------------------------------------------------------------------
@@ -385,6 +435,9 @@ def insertar(cur, sql, drows):
 
 
 def main():
+    if not config["demo_password"]:
+        print("[SEED] NO_DEMO_PASSWORD: falta DEMO_PASSWORD en el .env")
+        return "NO_DEMO_PASSWORD"
     cnx = conectar()
     if cnx is None:
         return "NO_DB_CONNECTION"
@@ -393,6 +446,7 @@ def main():
     sucursales = gen_sucursales()
     empleados = gen_empleados(sucursales)
     clientes = gen_clientes(empleados)
+    usuarios = gen_usuarios(clientes, empleados)
     cuentas = gen_cuentas(clientes, sucursales)
     tarjetas = gen_tarjetas(cuentas)
     eventos = gen_eventos(cuentas, tarjetas)
@@ -406,6 +460,7 @@ def main():
         insertar(cur, "INSERT INTO sucursales (id_sucursales, codigo, nombre, direccion, ciudad, telefono) VALUES (%s,%s,%s,%s,%s,%s)", sucursales)
         insertar(cur, "INSERT INTO empleados (id_empleados, id_sucursales, dni, nombre, apellidos, correo, telefono, puesto, salario, fecha_alta) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", empleados)
         insertar(cur, "INSERT INTO clientes (id_clientes, dni, nombre, apellidos, fecha_nacimiento, correo, telefono, direccion, ciudad, codigo_postal, id_empleados, fecha_alta) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", clientes)
+        insertar(cur, "INSERT INTO usuarios (id_usuarios, usuario, contraseña, rol, id_clientes, id_empleados, activo, fecha_creacion) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", usuarios)
         insertar(cur, "INSERT INTO cuentas (id_cuentas, iban, id_clientes, id_sucursales, tipo, saldo, fecha_apertura, estado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", cuentas)
         insertar(cur, "INSERT INTO tarjetas (id_tarjetas, id_cuentas, numero, tipo, caducidad, limite_diario, estado) VALUES (%s,%s,%s,%s,%s,%s,%s)", tarjetas)
         insertar(cur, "INSERT INTO transferencias (id_transferencias, id_cuentas_origen, iban_destino, beneficiario, importe, concepto, fecha, estado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", transferencias)

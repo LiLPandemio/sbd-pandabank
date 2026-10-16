@@ -70,7 +70,7 @@ CREATE TABLE clientes (
 CREATE TABLE usuarios (
     id_usuarios       INT UNSIGNED AUTO_INCREMENT PRIMARY KEY COMMENT 'INTERNO',
     usuario           VARCHAR(50)   NOT NULL UNIQUE COMMENT 'CONFIDENCIAL (credenciales)',
-    contraseña        VARCHAR(255)  NOT NULL COMMENT 'RESTRINGIDO (credenciales)',         #HASH, nunca en claro
+    contraseña        VARCHAR(255)  NOT NULL COMMENT 'RESTRINGIDO (credenciales)',         #HASH, nunca en claro. TODO: bcrypt en M3
     rol               ENUM('admin','empleado','auditor','cliente') NOT NULL COMMENT 'INTERNO',
     id_clientes       INT UNSIGNED  NULL COMMENT 'INTERNO',             #Si es cliente
     id_empleados      INT UNSIGNED  NULL COMMENT 'INTERNO',             #Si es empleado/admin/auditor
@@ -79,7 +79,12 @@ CREATE TABLE usuarios (
     ultimo_login      DATETIME      NULL COMMENT 'CONFIDENCIAL (actividad)',
     fecha_creacion    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'INTERNO',
     CONSTRAINT fk_usuarios_clientes  FOREIGN KEY (id_clientes)  REFERENCES clientes(id_clientes)   ON DELETE SET NULL,
-    CONSTRAINT fk_usuarios_empleados FOREIGN KEY (id_empleados) REFERENCES empleados(id_empleados) ON DELETE SET NULL
+    CONSTRAINT fk_usuarios_empleados FOREIGN KEY (id_empleados) REFERENCES empleados(id_empleados) ON DELETE SET NULL,
+    CONSTRAINT uq_usuarios_cliente  UNIQUE (id_clientes),           #Un usuario por persona
+    CONSTRAINT uq_usuarios_empleado UNIQUE (id_empleados),
+    CONSTRAINT chk_usuarios_tipo CHECK (                            #O eres cliente O eres empleado, las dos cosas no
+        (rol = 'cliente'  AND id_clientes IS NOT NULL AND id_empleados IS NULL) OR
+        (rol <> 'cliente' AND id_empleados IS NOT NULL AND id_clientes IS NULL))
 ) ENGINE=InnoDB COMMENT='RESTRINGIDO';
 
 #-------------------------------------------------------------------------
