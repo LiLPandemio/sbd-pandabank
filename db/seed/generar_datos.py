@@ -5,9 +5,9 @@
 # |  @project    sbd-pandabank                                            |
 # +-----------------------------------------------------------------------+
 # Generador de datos sinteticos de PandaBank. Todo sale de Faker, aqui no
-# hay ni un dato real. Se lanza a mano con el compose levantado:
-#   python db/seed/generar_datos.py
-# OJITO: borra todo lo que haya en las tablas antes de insertar
+# hay ni un dato real. Lo lanza solo el servicio "seed" del compose, o a mano:
+#   python db/seed/generar_datos.py            -> si ya hay datos no hace nada
+#   python db/seed/generar_datos.py --force    -> OJITO: borra todo y regenera
 
 import os
 import sys
@@ -33,6 +33,7 @@ config["locale"]          = "es_ES"
 config["n_clientes"]      = 300
 config["n_transferencias"] = 600
 config["n_prestamos"]     = 80
+config["n_sesiones"]      = 450                         #Sesiones en el log de auditoria (ultimo mes)
 config["entidad"]         = "9026"                      #Codigo de entidad de PandaBank (inventado)
 config["bin"]             = "402026"                    #BIN de las tarjetas (inventado)
 config["inicio_movs"]     = date(2025, 10, 1)           #Migracion al sistema nuevo, antes no hay movimientos
@@ -383,7 +384,9 @@ def gen_usuarios(clientes, empleados):
 
     for emp in empleados:
         rol = rol_puesto[emp[7]]
-        usuario = demos.pop(rol, None)
+        usuario = None
+        if rol != "empleado" or emp[7] == "gestor":     #empleado.demo que sea gestor, que tiene clientes (vistas M1)
+            usuario = demos.pop(rol, None)
         if usuario:
             password = config["demo_password"]
         else:
@@ -391,7 +394,7 @@ def gen_usuarios(clientes, empleados):
             password = secrets.token_urlsafe(16)        #Nadie la sabe y nadie la necesita
         usados.add(usuario)
         alta = datetime.combine(max(emp[9], config["inicio_movs"]), datetime.min.time())
-        drows.append((id_usr, usuario, hashear(password), rol, None, emp[0], 1, alta))
+        drows.append([id_usr, usuario, hashear(password), rol, None, emp[0], 1, 0, None, alta])
         id_usr += 1
 
     for cli in clientes:
@@ -409,16 +412,73 @@ def gen_usuarios(clientes, empleados):
         usados.add(usuario)
         activo = random.choices([1, 0], weights=[97, 3])[0]
         alta = datetime.combine(max(cli[11], config["inicio_movs"]), datetime.min.time())
-        drows.append((id_usr, usuario, hashear(password), "cliente", cli[0], None, activo, alta))
+        drows.append([id_usr, usuario, hashear(password), "cliente", cli[0], None, activo, 0, None, alta])
         id_usr += 1
     return drows
+
+
+ACCIONES = {
+    "cliente":  ["CONSULTA_SALDO", "CONSULTA_MOVIMIENTOS", "CONSULTA_MOVIMIENTOS", "CONSULTA_TRANSFERENCIAS", "CONSULTA_TARJETAS"],
+    "empleado": ["CONSULTA_CLIENTE", "CONSULTA_CLIENTE", "CONSULTA_MOVIMIENTOS", "MODIFICAR_CLIENTE", "ALTA_CUENTA"],
+    "auditor":  ["CONSULTA_AUDITORIA", "EXPORTAR_AUDITORIA"],
+    "admin":    ["ALTA_USUARIO", "BLOQUEO_USUARIO", "CONSULTA_AUDITORIA"],
+}
+TABLA_ACCION = {"CONSULTA_SALDO": "cuentas", "CONSULTA_MOVIMIENTOS": "movimientos", "CONSULTA_TRANSFERENCIAS": "transferencias",
+                "CONSULTA_TARJETAS": "tarjetas", "CONSULTA_CLIENTE": "clientes", "MODIFICAR_CLIENTE": "clientes",
+                "ALTA_CUENTA": "cuentas", "ALTA_USUARIO": "usuarios", "BLOQUEO_USUARIO": "usuarios",
+                "CONSULTA_AUDITORIA": "auditoria", "EXPORTAR_AUDITORIA": "auditoria"}
+
+
+def gen_auditoria(usuarios):
+    #Log del ultimo mes: sesiones normales + algun login fallido + un intento de fuerza bruta
+    #Tambien rellena ultimo_login e intentos_fallidos de usuarios para que cuadre con el log
+    eventos = []
+    desde = config["fecha_fin"] - timedelta(days=30)
+    activos = [u for u in usuarios if u[6] == 1]
+    ips = {}
+    for u in activos:
+        ips[u[0]] = fake.ipv4_public() if u[3] == "cliente" else f"10.20.{random.randint(1, 8)}.{random.randint(10, 250)}"
+
+    for _ in range(config["n_sesiones"]):
+        u = random.choice(activos)
+        f = hora_random(fecha_entre(desde, config["fecha_fin"]), 7, 23)
+        ip = ips[u[0]]
+        for _ in range(random.choices([0, 1, 2], weights=[85, 10, 5])[0]):
+            eventos.append([u[0], f, "LOGIN_FAIL", "usuarios", u[0], ip, "Contraseña incorrecta"])
+            f += timedelta(seconds=random.randint(5, 40))
+        eventos.append([u[0], f, "LOGIN_OK", "usuarios", u[0], ip, None])
+        for _ in range(random.randint(1, 3)):
+            f += timedelta(seconds=random.randint(10, 300))
+            accion = random.choice(ACCIONES[u[3]])
+            eventos.append([u[0], f, accion, TABLA_ACCION[accion], None, ip, None])
+
+    #Fuerza bruta desde una IP de fuera contra usuarios que no existen
+    f = hora_random(fecha_entre(desde, config["fecha_fin"]), 2, 4)
+    ip_mala = fake.ipv4_public()
+    for _ in range(25):
+        nombre = random.choice(["admin", "root", "administrador", "test", "pandabank"])
+        eventos.append([None, f, "LOGIN_FAIL", "usuarios", None, ip_mala, f"Usuario inexistente: {nombre}"])
+        f += timedelta(seconds=random.randint(1, 4))
+
+    eventos.sort(key=lambda e: e[1])
+    por_id = {u[0]: u for u in usuarios}
+    for id_usr, f, accion, *_ in eventos:
+        if id_usr is None:
+            continue
+        if accion == "LOGIN_OK":
+            por_id[id_usr][8] = f
+            por_id[id_usr][7] = 0
+        elif accion == "LOGIN_FAIL":
+            por_id[id_usr][7] += 1
+    #print(eventos[:5])
+    return [[i] + e for i, e in enumerate(eventos, start=1)]
 
 
 #-------------------------------------------------------------------------
 # INSERTS
 #-------------------------------------------------------------------------
 def limpiar(cur):
-    #Cada vez que se lanza se borra todo y se genera de cero
+    #Solo con --force, se borra todo y se genera de cero
     cur.execute("SET FOREIGN_KEY_CHECKS = 0")
     for tabla in ["auditoria", "prestamos", "movimientos", "transferencias", "tarjetas", "cuentas", "usuarios", "clientes", "empleados", "sucursales"]:
         cur.execute(f"TRUNCATE TABLE {tabla}")
@@ -443,6 +503,15 @@ def main():
         return "NO_DB_CONNECTION"
     cur = cnx.cursor()
 
+    #Si ya hay datos no se toca nada, si no cada docker compose up regeneraba la BD entera
+    force = "--force" in sys.argv
+    cur.execute("SELECT COUNT(*) FROM clientes")
+    crows = cur.fetchone()[0]
+    if crows > 0 and not force:
+        print(f"[SEED] Ya hay {crows} clientes, no hago nada (usa --force para regenerar)")
+        cnx.close()
+        return "ALREADY_SEEDED"
+
     sucursales = gen_sucursales()
     empleados = gen_empleados(sucursales)
     clientes = gen_clientes(empleados)
@@ -453,19 +522,22 @@ def main():
     transferencias, ev_transf = gen_transferencias(cuentas, clientes)
     prestamos, ev_prest = gen_prestamos(clientes, cuentas, empleados)
     movimientos = simular_movimientos(cuentas, transferencias, eventos + ev_transf + ev_prest)
+    auditoria = gen_auditoria(usuarios)
     #print(len(eventos), len(ev_transf), len(ev_prest))
 
     try:
-        limpiar(cur)
+        if force:
+            limpiar(cur)
         insertar(cur, "INSERT INTO sucursales (id_sucursales, codigo, nombre, direccion, ciudad, telefono) VALUES (%s,%s,%s,%s,%s,%s)", sucursales)
         insertar(cur, "INSERT INTO empleados (id_empleados, id_sucursales, dni, nombre, apellidos, correo, telefono, puesto, salario, fecha_alta) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", empleados)
         insertar(cur, "INSERT INTO clientes (id_clientes, dni, nombre, apellidos, fecha_nacimiento, correo, telefono, direccion, ciudad, codigo_postal, id_empleados, fecha_alta) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", clientes)
-        insertar(cur, "INSERT INTO usuarios (id_usuarios, usuario, contraseña, rol, id_clientes, id_empleados, activo, fecha_creacion) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", usuarios)
+        insertar(cur, "INSERT INTO usuarios (id_usuarios, usuario, contraseña, rol, id_clientes, id_empleados, activo, intentos_fallidos, ultimo_login, fecha_creacion) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", usuarios)
         insertar(cur, "INSERT INTO cuentas (id_cuentas, iban, id_clientes, id_sucursales, tipo, saldo, fecha_apertura, estado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", cuentas)
         insertar(cur, "INSERT INTO tarjetas (id_tarjetas, id_cuentas, numero, tipo, caducidad, limite_diario, estado) VALUES (%s,%s,%s,%s,%s,%s,%s)", tarjetas)
         insertar(cur, "INSERT INTO transferencias (id_transferencias, id_cuentas_origen, iban_destino, beneficiario, importe, concepto, fecha, estado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", transferencias)
         insertar(cur, "INSERT INTO movimientos (id_movimientos, id_cuentas, id_tarjetas, id_transferencias, fecha, tipo, importe, saldo_resultante, concepto) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)", movimientos)
         insertar(cur, "INSERT INTO prestamos (id_prestamos, id_clientes, id_cuentas, id_empleados, importe, tipo_interes, plazo_meses, fecha_inicio, estado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)", prestamos)
+        insertar(cur, "INSERT INTO auditoria (id_auditoria, id_usuarios, fecha, accion, tabla_afectada, id_registro, ip, detalle) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", auditoria)
         cnx.commit()
     except mysql.connector.Error as e:
         cnx.rollback()
@@ -479,4 +551,4 @@ def main():
 if __name__ == "__main__":
     outp = main()
     print("[SEED]", outp)
-    sys.exit(0 if outp == "SUCCESS" else 1)
+    sys.exit(0 if outp in ("SUCCESS", "ALREADY_SEEDED") else 1)
