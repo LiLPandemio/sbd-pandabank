@@ -1,0 +1,128 @@
+%% diagrama E-R de pandabank (adria)
+%% se genera el png con mermaid-cli:
+%%   docker run --rm -u $(id -u):$(id -g) -v "$PWD/docs/M0:/data" minlag/mermaid-cli -i er_pandabank.mmd -o er_pandabank.png -s 2 -b white
+erDiagram
+    SUCURSALES |o--o{ EMPLEADOS : "trabajan en"
+    SUCURSALES ||--o{ CUENTAS : "abre"
+    EMPLEADOS |o--o{ CLIENTES : "gestiona"
+    CLIENTES ||--o{ CUENTAS : "es titular"
+    CLIENTES |o--o| USUARIOS : "entra con"
+    EMPLEADOS |o--o| USUARIOS : "entra con"
+    CUENTAS ||--o{ TARJETAS : "tiene"
+    CUENTAS ||--o{ MOVIMIENTOS : "registra"
+    TARJETAS |o--o{ MOVIMIENTOS : "paga"
+    CUENTAS ||--o{ TRANSFERENCIAS : "emite"
+    TRANSFERENCIAS |o--o{ MOVIMIENTOS : "genera"
+    CLIENTES ||--o{ PRESTAMOS : "pide"
+    CUENTAS ||--o{ PRESTAMOS : "se abona en"
+    EMPLEADOS ||--o{ PRESTAMOS : "tramita"
+    USUARIOS |o--o{ AUDITORIA : "deja rastro"
+
+    SUCURSALES {
+        int id_sucursales PK
+        char codigo UK "va en el IBAN"
+        varchar nombre
+        varchar direccion
+        varchar ciudad
+        varchar telefono
+    }
+    EMPLEADOS {
+        int id_empleados PK
+        int id_sucursales FK "NULL = central"
+        char dni UK "RESTRINGIDO"
+        varchar nombre
+        varchar apellidos
+        varchar correo UK
+        varchar telefono
+        enum puesto
+        decimal salario "CONFIDENCIAL"
+        date fecha_alta
+        tinyint activo
+    }
+    CLIENTES {
+        int id_clientes PK
+        char dni UK "RESTRINGIDO"
+        varchar nombre
+        varchar apellidos
+        date fecha_nacimiento
+        varchar correo UK
+        varchar telefono
+        varchar direccion
+        varchar ciudad
+        char codigo_postal
+        int id_empleados FK "gestor"
+        date fecha_alta
+    }
+    USUARIOS {
+        int id_usuarios PK
+        varchar usuario UK
+        varchar contrasena "RESTRINGIDO, hash"
+        enum rol "admin, empleado, auditor, cliente"
+        int id_clientes FK
+        int id_empleados FK
+        tinyint activo
+        tinyint intentos_fallidos
+        datetime ultimo_login
+        datetime fecha_creacion
+    }
+    CUENTAS {
+        int id_cuentas PK
+        char iban UK
+        int id_clientes FK
+        int id_sucursales FK
+        enum tipo
+        decimal saldo "CHECK >= 0"
+        date fecha_apertura
+        enum estado
+    }
+    TARJETAS {
+        int id_tarjetas PK
+        int id_cuentas FK
+        char numero UK "RESTRINGIDO, PAN"
+        enum tipo
+        date caducidad "RESTRINGIDO"
+        decimal limite_diario
+        enum estado
+    }
+    TRANSFERENCIAS {
+        int id_transferencias PK
+        int id_cuentas_origen FK
+        varchar iban_destino
+        varchar beneficiario
+        decimal importe "CHECK > 0"
+        varchar concepto
+        datetime fecha
+        enum estado
+    }
+    MOVIMIENTOS {
+        bigint id_movimientos PK
+        int id_cuentas FK
+        int id_tarjetas FK
+        int id_transferencias FK
+        datetime fecha
+        enum tipo
+        decimal importe "negativo = cargo"
+        decimal saldo_resultante "CHECK >= 0"
+        varchar concepto
+    }
+    PRESTAMOS {
+        int id_prestamos PK
+        int id_clientes FK
+        int id_cuentas FK
+        int id_empleados FK
+        decimal importe
+        decimal tipo_interes
+        smallint plazo_meses
+        date fecha_inicio
+        enum estado
+    }
+    AUDITORIA {
+        bigint id_auditoria PK
+        int id_usuarios FK
+        datetime fecha
+        varchar accion
+        varchar tabla_afectada
+        bigint id_registro
+        varchar ip
+        varchar detalle
+    }
