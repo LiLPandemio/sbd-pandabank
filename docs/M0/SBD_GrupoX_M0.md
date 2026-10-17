@@ -86,7 +86,15 @@ Niveles:
 - CONFIDENCIAL: datos personales y financieros de clientes y empleados.
 - RESTRINGIDO: permite suplantar o defraudar directamente.
 
-TODO: acabar, poner el resumen de la consulta y lo restringido
+Las categorías son personal, financiero, laboral, credenciales y actividad, por lo que se cubren de sobra las 3 categorías de datos sensibles que pide el enunciado.
+
+Resultado de la consulta: 87 columnas, 5 públicas, 44 internas, 34 confidenciales y 5 restringidas. Ninguna queda sin clasificar.
+
+Lo restringido es "clientes.dni", "empleados.dni", "tarjetas.numero", "tarjetas.caducidad" y "usuarios.contraseña". El DNI va aquí y no en confidencial porque con el nombre y la fecha de nacimiento basta para suplantar al cliente en muchos trámites. El PAN con la caducidad permite pagar en webs que no piden CVV.
+
+Por tabla quedan como RESTRINGIDO "clientes", "empleados", "tarjetas" y "usuarios", como CONFIDENCIAL "auditoria", "cuentas", "movimientos", "prestamos" y "transferencias", y como PUBLICO "sucursales".
+
+El listado completo por columna está en "docs/M0/clasificacion_datos.md".
 
 ### 3.5 Modelo de amenazas
 
