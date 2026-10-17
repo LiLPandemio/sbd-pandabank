@@ -330,9 +330,19 @@ def gen_prestamos(clientes, cuentas, empleados):
         cta = random.choice(cuentas)
         inicio = fecha_entre(max(cta[6], date(2018, 1, 1)), config["fecha_fin"])    #Nunca antes de abrir la cuenta
         importe = random.choice([3000, 6000, 10000, 15000, 20000, 30000, 45000, 60000])
-        estado = random.choices(["estudio", "aprobado", "denegado", "amortizado"], weights=[10, 55, 15, 20])[0]
+        plazo = random.choice([12, 24, 36, 48, 60, 84, 120])
+        #estado = random.choices(["estudio", "aprobado", "denegado", "amortizado"], weights=[10, 55, 15, 20])[0]
+        #ADIOS ^ salian prestamos a 10 años amortizados que empezaron hace 2 meses, y otros "en estudio" desde 2019
+        if (config["fecha_fin"] - inicio).days < 30:
+            estado = random.choices(["estudio", "aprobado", "denegado"], weights=[60, 30, 10])[0]
+        elif random.random() < 0.15:
+            estado = "denegado"
+        elif inicio + timedelta(days=plazo * 30) <= config["fecha_fin"]:
+            estado = "amortizado"                       #Ya esta pagado entero
+        else:
+            estado = "aprobado"
         drows.append((i, cta[2], cta[0], random.choice(tramitan), importe,
-                      round(random.uniform(3.5, 9.5), 3), random.choice([12, 24, 36, 48, 60, 84, 120]), inicio, estado))
+                      round(random.uniform(3.5, 9.5), 3), plazo, inicio, estado))
         if estado == "aprobado" and inicio >= config["inicio_movs"]:
             eventos.append((datetime(inicio.year, inicio.month, inicio.day, 8, 0), 0, cta[0], "ingreso",
                             importe * 100, f"Abono prestamo {i}", None, None))
@@ -477,12 +487,27 @@ def gen_auditoria(usuarios):
 #-------------------------------------------------------------------------
 # INSERTS
 #-------------------------------------------------------------------------
+TABLAS = ["sucursales", "empleados", "clientes", "usuarios", "cuentas", "tarjetas", "transferencias", "movimientos", "prestamos", "auditoria"]
+
+
 def limpiar(cur):
     #Solo con --force, se borra todo y se genera de cero
     cur.execute("SET FOREIGN_KEY_CHECKS = 0")
-    for tabla in ["auditoria", "prestamos", "movimientos", "transferencias", "tarjetas", "cuentas", "usuarios", "clientes", "empleados", "sucursales"]:
+    for tabla in reversed(TABLAS):
         cur.execute(f"TRUNCATE TABLE {tabla}")
     cur.execute("SET FOREIGN_KEY_CHECKS = 1")
+
+
+def resumen(cur):
+    #Conteo final, para ver de un vistazo que pasamos de las 500 filas
+    total = 0
+    print("[SEED] ------------------------------")
+    for tabla in TABLAS:
+        cur.execute(f"SELECT COUNT(*) FROM {tabla}")
+        crows = cur.fetchone()[0]
+        total += crows
+        print(f"[SEED]   {tabla:<18}{crows:>8}")
+    print(f"[SEED]   {'TOTAL':<18}{total:>8}")
 
 
 def insertar(cur, sql, drows):
@@ -539,6 +564,7 @@ def main():
         insertar(cur, "INSERT INTO prestamos (id_prestamos, id_clientes, id_cuentas, id_empleados, importe, tipo_interes, plazo_meses, fecha_inicio, estado) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)", prestamos)
         insertar(cur, "INSERT INTO auditoria (id_auditoria, id_usuarios, fecha, accion, tabla_afectada, id_registro, ip, detalle) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", auditoria)
         cnx.commit()
+        resumen(cur)
     except mysql.connector.Error as e:
         cnx.rollback()
         print("[SEED] SOMETHING_WENT_WRONG:", e)

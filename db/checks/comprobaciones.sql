@@ -83,3 +83,8 @@ SELECT COUNT(DISTINCT SUBSTRING(iban, 5, 4)) AS entidades_distintas FROM cuentas
 SELECT COUNT(*) AS prestamos_antes_de_cuenta
 FROM prestamos p JOIN cuentas c ON c.id_cuentas = p.id_cuentas
 WHERE p.fecha_inicio < c.fecha_apertura;
+
+-- prestamos amortizados que no les ha dado tiempo a pagarse (tiene que dar 0)  [marc]
+SELECT COUNT(*) AS amortizados_imposibles
+FROM prestamos
+WHERE estado = 'amortizado' AND DATE_ADD(fecha_inicio, INTERVAL plazo_meses MONTH) > '2026-10-12';
