@@ -70,13 +70,10 @@ Todas las credenciales salen del ".env", que no se sube al repositorio. En el re
 
 El generador usa Faker en español y semilla fija (2026). Para que los datos tengan sentido se hace lo siguiente:
 
-- Las cuentas abiertas antes del 01/10/2025 entran con un "Saldo migrado sistema anterior" (es la fecha en la que el banco pasa al sistema nuevo). Desde ahí se generan nóminas mensuales, recibos, pagos con tarjeta, reintegros y transferencias.
-- Todos los movimientos se aplican en orden de fecha y en céntimos. Si un cargo deja la cuenta en negativo no se hace, y si es una transferencia queda como "rechazada".
-- Las transferencias a otra cuenta de PandaBank generan también el movimiento de entrada en la cuenta destino.
-- Los IBAN son válidos: código de entidad inventado (9026), oficina de la sucursal, dígitos de control del CCC y control mod 97. Los números de tarjeta llevan un BIN inventado y dígito Luhn.
-- Los pagos con tarjeta solo se hacen con tarjetas de esa cuenta, no bloqueadas y sin caducar.
-- El estado de los préstamos depende de las fechas (no hay préstamos amortizados que empezaron hace dos meses).
-- El log de auditoría tiene las sesiones del último mes y un intento de fuerza bruta desde una IP externa.
+- Las cuentas anteriores al 01/10/2025 (paso al sistema nuevo) entran con un "Saldo migrado sistema anterior". Desde ahí se generan nóminas, recibos, pagos con tarjeta, reintegros y transferencias.
+- Los movimientos se aplican en orden de fecha y en céntimos. Un cargo que deja la cuenta en negativo no se hace, y si es una transferencia queda "rechazada". Las transferencias internas generan también la entrada en la cuenta destino.
+- Los IBAN son válidos (entidad inventada 9026, oficina, dígitos de control del CCC y mod 97) y las tarjetas llevan BIN inventado y dígito Luhn. Solo se paga con tarjetas de la cuenta, no bloqueadas y sin caducar.
+- El estado de los préstamos depende de las fechas, y el log de auditoría tiene las sesiones del último mes y un intento de fuerza bruta.
 
 Si ya hay datos el seed no hace nada ("ALREADY_SEEDED"). Con "--force" borra y regenera.
 
@@ -105,16 +102,16 @@ El listado completo por columna está en "docs/M0/clasificacion_datos.md".
 
 Activos:
 
-- A1 Datos personales de clientes ("clientes"): DNI, nombre, dirección, teléfono, correo y fecha de nacimiento.
-- A2 Cuentas y saldos ("cuentas", "movimientos"): IBAN, saldo e histórico de movimientos.
-- A3 Tarjetas ("tarjetas"): número completo (PAN) y caducidad.
-- A4 Transferencias ("transferencias"): IBAN de destino y beneficiario, también de otros bancos.
-- A5 Préstamos ("prestamos"): importe, interés y estado.
-- A6 Credenciales de la app ("usuarios"): usuario, hash de la contraseña y rol.
-- A7 Registro de auditoría ("auditoria").
-- A8 Datos de empleados ("empleados"): DNI y salario.
-- A9 Infraestructura: contenedor de MySQL, volumen "db_data" y puerto publicado en el host.
-- A10 Secretos: fichero ".env".
+- A1 Datos personales de clientes ("clientes")
+- A2 Cuentas, saldos y movimientos ("cuentas", "movimientos")
+- A3 Tarjetas, PAN y caducidad ("tarjetas")
+- A4 Transferencias ("transferencias")
+- A5 Préstamos ("prestamos")
+- A6 Credenciales de la app ("usuarios")
+- A7 Registro de auditoría ("auditoria")
+- A8 Datos de empleados, DNI y salario ("empleados")
+- A9 Infraestructura: contenedor de MySQL, volumen "db_data" y puerto publicado en el host
+- A10 Secretos: fichero ".env"
 
 Escala. Probabilidad (P): 1 hace falta acceso previo o que fallen varias cosas a la vez, 2 es posible con lo que hay montado hoy, 3 hay una vía directa o es de lo primero que se prueba contra un banco. Impacto (I): 1 molestia sin datos sensibles, 2 datos confidenciales de pocos clientes o un descuadre puntual, 3 fuga masiva, pérdida de dinero o el banco parado. Riesgo = P x I (6-9 alto, 3-4 medio, 1-2 bajo).
 
@@ -123,10 +120,10 @@ Escala. Probabilidad (P): 1 hace falta acceso previo o que fallen varias cosas a
 | T01 | A1, A2 | Inyección SQL en el login o en las búsquedas de la app para volcar clientes, IBAN y saldos | C | 3 | 3 | 9 | M3 |
 | T02 | A2, A9 | El usuario de MySQL de la app tiene ALL PRIVILEGES sobre "pandabank", por lo que una inyección puede cambiar saldos o hacer DROP | I | 2 | 3 | 6 | M2 |
 | T03 | A9, A10 | Existe "root"@"%" y el puerto de MySQL se publica en 0.0.0.0 del host. Cualquiera de la red puede probar contraseñas contra root | C, I, A | 2 | 3 | 6 | M2 |
-| T04 | A1, A2 | Un gestor consulta cuentas y movimientos de clientes que no tiene asignados | C | 3 | 2 | 6 | M1, M2 |
+| T04 | A1, A2, A5 | Un gestor consulta cuentas y movimientos de clientes que no tiene asignados | C | 3 | 2 | 6 | M1, M2 |
 | T05 | A2, A4 | Transferencia a medias, se hace el cargo en origen y falla el abono en destino | I | 2 | 3 | 6 | M1 |
 | T06 | A2 | Dos operaciones a la vez sobre la misma cuenta (lectura sucia o no repetible) dejan el saldo mal o permiten gastar dos veces | I | 2 | 3 | 6 | M1 |
-| T07 | A1, A3 | PAN, caducidad y DNI en claro. Quien tenga SELECT o acceso al volumen los lee directamente | C | 2 | 3 | 6 | M3 |
+| T07 | A1, A3, A8 | PAN, caducidad y DNI (de clientes y empleados) en claro. Quien tenga SELECT o acceso al volumen los lee directamente | C | 2 | 3 | 6 | M3 |
 | T08 | A6 | Fuerza bruta contra el login. En "auditoria" ya figuran 25 intentos desde una misma IP en un minuto | C, A | 3 | 2 | 6 | M3 |
 | T09 | A9 | Se pierde el volumen "db_data" (un "down -v" de más o un fallo de disco) y no hay copias | A | 2 | 3 | 6 | M4 |
 | T10 | A2 | UPDATE directo sobre "cuentas.saldo" sin su movimiento, la cuenta descuadra | I | 2 | 2 | 4 | M1, M2 |
@@ -228,21 +225,7 @@ Ejemplo de una cuenta ("cliente.demo"), donde se ve que cada movimiento parte de
 
 La cuenta es "ES5090260475205139547211" y su saldo en "cuentas" es 4.47, igual que el último "saldo_resultante".
 
-### 4.4 Clasificación
-
-Salida de "db/checks/clasificacion.sql" (resumen y columnas sin clasificar):
-
-```
-nivel           columnas
-PUBLICO         5
-INTERNO         44
-CONFIDENCIAL    34
-RESTRINGIDO     5
-
-tabla   columna          <- sin clasificar, vacío
-```
-
-### 4.5 Lo que tiene que fallar, falla
+### 4.4 Lo que tiene que fallar, falla
 
 ```
 mysql> UPDATE cuentas SET saldo = -50 WHERE id_cuentas = 1;
@@ -273,7 +256,7 @@ $ git ls-files | grep -c "^.env$"
 0
 ```
 
-### 4.6 Evidencias para el modelo de amenazas
+### 4.5 Evidencias para el modelo de amenazas
 
 T02 y T03, privilegios del usuario de la app y root abierto a cualquier host:
 
@@ -288,27 +271,21 @@ root            %
 root            localhost
 ```
 
-T08, intento de fuerza bruta en "auditoria":
+T08, intento de fuerza bruta en "auditoria" (LOGIN_FAIL contra usuarios que no existen):
 
 ```
-+---------------+----------+---------------------+---------------------+
-| ip            | intentos | desde               | hasta               |
-+---------------+----------+---------------------+---------------------+
-| 89.147.54.171 |       25 | 2026-09-26 02:57:54 | 2026-09-26 02:58:56 |
-+---------------+----------+---------------------+---------------------+
+ip              intentos   desde                 hasta
+89.147.54.171   25         2026-09-26 02:57:54   2026-09-26 02:58:56
 ```
 
-T11, mismo hash para la misma contraseña:
+T11, los 4 usuarios demo tienen la misma contraseña y por lo tanto el mismo hash:
 
 ```
-+---------------+----------------------+
-| usuario       | hash                 |
-+---------------+----------------------+
-| empleado.demo | a6a646193108a83ecd03 |
-| auditor.demo  | a6a646193108a83ecd03 |
-| admin.demo    | a6a646193108a83ecd03 |
-| cliente.demo  | a6a646193108a83ecd03 |
-+---------------+----------------------+
+mysql> SELECT usuario, LEFT(contraseña, 20) AS hash FROM usuarios WHERE usuario LIKE '%.demo';
+empleado.demo   a6a646193108a83ecd03
+auditor.demo    a6a646193108a83ecd03
+admin.demo      a6a646193108a83ecd03
+cliente.demo    a6a646193108a83ecd03
 ```
 
 ## 5. Problemas encontrados y cómo se resolvieron
