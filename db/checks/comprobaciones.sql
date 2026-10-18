@@ -1,6 +1,6 @@
 -- comprobaciones de que los datos del seed tienen sentido
 -- lanzar con:
---   docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" pandabank' < db/checks/comprobaciones.sql
+--   docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" --default-character-set=utf8mb4 pandabank' < db/checks/comprobaciones.sql
 -- todo lo que pone "tiene que dar 0" si da otra cosa hay algo mal en el seed
 -- 15/10: con el seed de ahora sale casi todo mal (saldos negativos, iban de 400 bancos distintos etc), avisado a marc
 -- 16/10: con lo que ha cambiado marc ya sale todo bien

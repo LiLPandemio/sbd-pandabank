@@ -148,7 +148,163 @@ Lo que ya queda cubierto en M0:
 
 ## 4. Evidencias
 
-(pendiente)
+Todas las salidas son de un arranque desde cero (18/10) en el PC de Adrià, que tiene "MYSQL_PORT=3307" en el ".env" porque el 3306 lo usa el MySQL de clase.
+
+### 4.1 Arranque
+
+```
+$ cp .env.example .env    # y se rellenan los valores
+$ docker compose up -d
+$ docker compose ps -a
+NAME                   IMAGE                COMMAND                  SERVICE   STATUS                     PORTS
+sbd-pandabank-db-1     mysql:8.4            "docker-entrypoint.s…"   db        Up 2 minutes (healthy)     33060/tcp, 0.0.0.0:3307->3306/tcp
+sbd-pandabank-seed-1   sbd-pandabank-seed   "python generar_dato…"   seed      Exited (0) 2 minutes ago
+```
+
+El seed sale con "Exited (0)" porque es de usar y tirar.
+
+### 4.2 Carga de datos
+
+```
+$ docker compose logs seed
+seed-1  | [SEED] ------------------------------
+seed-1  | [SEED]   sucursales               8
+seed-1  | [SEED]   empleados               53
+seed-1  | [SEED]   clientes               300
+seed-1  | [SEED]   usuarios               305
+seed-1  | [SEED]   cuentas                406
+seed-1  | [SEED]   tarjetas               340
+seed-1  | [SEED]   transferencias         600
+seed-1  | [SEED]   movimientos          10098
+seed-1  | [SEED]   prestamos               80
+seed-1  | [SEED]   auditoria             1456
+seed-1  | [SEED]   TOTAL                13646
+seed-1  | [SEED] SUCCESS
+```
+
+Se cargan 13.646 filas, muy por encima de las 500 que pide el enunciado. Con la misma semilla los conteos salen iguales en cada arranque.
+
+### 4.3 Coherencia de los datos
+
+Salida de "db/checks/comprobaciones.sql" (sin el conteo por tabla, que es el de arriba):
+
+```
+cuentas_saldo_negativo          0
+movimientos_saldo_negativo      0
+saldo_no_cuadra_con_suma        0
+saldo_no_cuadra_con_ultimo      0
+pagos_sin_tarjeta               0
+transf_completadas  512   mov_transf_emitida  512
+completadas_sin_cargo           0
+internas_sin_abono              0
+no_completadas_con_movimiento   0
+pagos_tarjeta_raros             0
+entidades_distintas             1
+prestamos_antes_de_cuenta       0
+amortizados_imposibles          0
+```
+
+El 15/10 la misma consulta daba 1481 movimientos con saldo negativo, 412 cuentas sin cuadrar y 402 entidades bancarias distintas en los IBAN (ver apartado 5).
+
+Ejemplo de una cuenta ("cliente.demo"), donde se ve que cada movimiento parte del saldo que deja el anterior:
+
+```
++---------------------+-----------------------+---------+------------------+----------------------------+
+| fecha               | tipo                  | importe | saldo_resultante | concepto                   |
++---------------------+-----------------------+---------+------------------+----------------------------+
+| 2026-09-17 07:45:53 | comision              |  -11.82 |             4.47 | Comision mantenimiento     |
+| 2026-08-16 19:12:11 | comision              |   -4.19 |            16.29 | Comision mantenimiento     |
+| 2026-08-12 07:29:26 | reintegro             | -240.56 |            20.48 | Reintegro ventanilla       |
+| 2026-08-02 21:45:15 | transferencia_emitida | -518.12 |           261.04 | Transferencia: Devolucion  |
+| 2026-07-09 23:17:14 | transferencia_emitida | -359.74 |           779.16 | Transferencia: Clases      |
+| 2026-07-08 14:01:19 | ingreso               | 1138.90 |          1138.90 | Ingreso apertura de cuenta |
++---------------------+-----------------------+---------+------------------+----------------------------+
+```
+
+La cuenta es "ES5090260475205139547211" y su saldo en "cuentas" es 4.47, igual que el último "saldo_resultante".
+
+### 4.4 Clasificación
+
+Salida de "db/checks/clasificacion.sql" (resumen y columnas sin clasificar):
+
+```
+nivel           columnas
+PUBLICO         5
+INTERNO         44
+CONFIDENCIAL    34
+RESTRINGIDO     5
+
+tabla   columna          <- sin clasificar, vacío
+```
+
+### 4.5 Lo que tiene que fallar, falla
+
+```
+mysql> UPDATE cuentas SET saldo = -50 WHERE id_cuentas = 1;
+ERROR 3819 (HY000): Check constraint 'chk_cuentas_saldo' is violated.
+
+mysql> INSERT INTO usuarios (usuario, contraseña, rol, id_clientes, id_empleados)
+    -> VALUES ('raro', 'x', 'cliente', 2, 5);
+ERROR 3819 (HY000): Check constraint 'chk_usuarios_tipo' is violated.
+
+mysql> INSERT INTO usuarios (usuario, contraseña, rol, id_clientes) VALUES ('otro.user', 'x', 'cliente', 1);
+ERROR 1062 (23000): Duplicate entry '1' for key 'usuarios.uq_usuarios_cliente'
+
+mysql> DELETE FROM clientes WHERE id_clientes = 1;
+ERROR 1451 (23000): Cannot delete or update a parent row: a foreign key constraint fails
+(`pandabank`.`cuentas`, CONSTRAINT `fk_cuentas_clientes` FOREIGN KEY (`id_clientes`) REFERENCES `clientes` (`id_clientes`))
+
+mysql> INSERT INTO transferencias (id_cuentas_origen, iban_destino, beneficiario, importe, concepto, fecha)
+    -> VALUES (1, 'ES0000', 'x', -100, 'x', NOW());
+ERROR 3819 (HY000): Check constraint 'chk_transf_importe' is violated.
+```
+
+El ".env" no está en el repositorio:
+
+```
+$ git check-ignore -v .env
+.gitignore:2:.env	.env
+$ git ls-files | grep -c "^.env$"
+0
+```
+
+### 4.6 Evidencias para el modelo de amenazas
+
+T02 y T03, privilegios del usuario de la app y root abierto a cualquier host:
+
+```
+mysql> SHOW GRANTS FOR 'pandabank_app'@'%';
+GRANT USAGE ON *.* TO `pandabank_app`@`%`
+GRANT ALL PRIVILEGES ON `pandabank`.* TO `pandabank_app`@`%`
+
+mysql> SELECT user, host FROM mysql.user WHERE user IN ('root', 'pandabank_app');
+pandabank_app   %
+root            %
+root            localhost
+```
+
+T08, intento de fuerza bruta en "auditoria":
+
+```
++---------------+----------+---------------------+---------------------+
+| ip            | intentos | desde               | hasta               |
++---------------+----------+---------------------+---------------------+
+| 89.147.54.171 |       25 | 2026-09-26 02:57:54 | 2026-09-26 02:58:56 |
++---------------+----------+---------------------+---------------------+
+```
+
+T11, mismo hash para la misma contraseña:
+
+```
++---------------+----------------------+
+| usuario       | hash                 |
++---------------+----------------------+
+| empleado.demo | a6a646193108a83ecd03 |
+| auditor.demo  | a6a646193108a83ecd03 |
+| admin.demo    | a6a646193108a83ecd03 |
+| cliente.demo  | a6a646193108a83ecd03 |
++---------------+----------------------+
+```
 
 ## 5. Problemas encontrados y cómo se resolvieron
 

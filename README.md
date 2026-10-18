@@ -42,9 +42,11 @@ Si no, MySQL arranca con la BD vacía y sin decir nada (me ha costado media hora
 ### Comprobar que los datos cuadran
 
 ```
-docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" pandabank' < db/checks/comprobaciones.sql
-docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" pandabank' < db/checks/clasificacion.sql
+docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" --default-character-set=utf8mb4 pandabank' < db/checks/comprobaciones.sql
+docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" --default-character-set=utf8mb4 pandabank' < db/checks/clasificacion.sql
 ```
+
+El `--default-character-set=utf8mb4` hace falta: la columna `usuarios.contraseña` lleva ñ y el cliente de mysql del contenedor arranca en latin1, por lo que sin el flag cualquier query que la nombre da error de sintaxis.
 
 ## Usuarios de prueba
 | Rol | Usuario | Dónde está la contraseña |

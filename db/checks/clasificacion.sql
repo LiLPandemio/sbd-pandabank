@@ -1,6 +1,6 @@
 -- clasificacion de datos sacada de los COMMENT del schema
 -- lanzar con:
---   docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" pandabank' < db/checks/clasificacion.sql
+--   docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" --default-character-set=utf8mb4 pandabank' < db/checks/clasificacion.sql
 
 -- resumen, cuantas columnas hay de cada nivel
 SELECT SUBSTRING_INDEX(column_comment, ' ', 1) AS nivel, COUNT(*) AS columnas
