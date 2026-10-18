@@ -12,7 +12,12 @@ Todas las columnas están clasificadas en cuatro niveles dentro de la propia BD.
 
 ## 2. Reparto de trabajo
 
-(pendiente, se rellena al final con los commits)
+| Miembro | Tareas | Commits principales |
+|---------|--------|---------------------|
+| Adrià Vidosa | Clasificación de datos (COMMENT en el esquema y consulta), consultas de comprobación de los datos, diagrama E-R, modelo de amenazas, puerto configurable, informe (resumen, desarrollo, evidencias y riesgos) | e3176ef, f2a1b63, 35a532e, 064d870, 95f8293, ca2a7c6, 16da0fa |
+| Marc Moreno | Docker Compose y healthcheck, esquema SQL y restricciones, generador de datos y su contenedor, usuarios de la app y log de auditoría, README, apartado 5 del informe | ad9b944, 8a0a374, fa94ba4, 47ae1d7, b72e9dc, 1b3c5bf, fdc238c, 47ef5bd |
+
+Apartado técnico de cada uno: Marc lleva el entorno y el generador de datos (tareas 2 y 3 del enunciado). Adrià lleva la clasificación, el modelo de amenazas y las consultas que validan los datos (tareas 4 y 5). El esquema se revisa entre los dos.
 
 ## 3. Desarrollo
 
@@ -330,4 +335,13 @@ Cosas más pequeñas. La comprobación de tarjetas caducadas de Adrià daba un f
 
 ## 6. Riesgos pendientes
 
-(pendiente)
+Se deja sin proteger, a propósito en este hito:
+
+- No hay vistas, por lo que cualquiera con acceso a la BD ve todas las columnas, incluido lo RESTRINGIDO (T04). Se aborda en M1.
+- No hay operaciones de negocio con transacciones ni nivel de aislamiento elegido (T05, T06). El seed carga todo en una sola transacción, pero eso no cubre las operaciones de la app. Se aborda en M1.
+- Existe "root"@"%", el puerto de MySQL se publica en todas las interfaces y el usuario de la app tiene ALL PRIVILEGES (T02, T03). Tampoco hay roles. Se aborda en M2.
+- Las consultas de comprobación se lanzan como root. En M2 se crea un usuario de solo lectura para el auditor.
+- La tabla "auditoria" se puede modificar con los mismos privilegios que el resto (T12). Se aborda en M2.
+- PAN, caducidad y DNI en claro y sin cifrado en reposo (T07). Contraseñas en SHA-256 sin salt (T11). Se aborda en M3.
+- "usuarios.intentos_fallidos" existe pero nadie lo usa todavía, por lo que no hay bloqueo por fuerza bruta (T08). Se aborda en M3 con la app.
+- No hay copias de seguridad (T09, T13). Se aborda en M4.
