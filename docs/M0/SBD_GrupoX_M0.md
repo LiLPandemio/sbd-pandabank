@@ -308,7 +308,25 @@ T11, mismo hash para la misma contraseña:
 
 ## 5. Problemas encontrados y cómo se resolvieron
 
-(pendiente, marc)
+(Este apartado lo escribo yo, Marc, que para algo he roto casi todo.)
+
+Lo primero que petó fue el propio esquema. Yo comento siempre con `--Comentario`, sin espacio. MySQL no lo ve así: `--` solo es comentario si lleva un espacio detrás, si no lo lee como dos signos menos. Resultado, `ERROR 1064` en la línea 13 del primer borrador, que era una línea hecha solo de guiones. Hágase constar para la posteridad que estuve veinte minutos mirando fijamente una fila de guiones esperando que confesara. Continuemos. Los comentarios del SQL ahora van con `#`.
+
+Justo después vino el segundo. Con el esquema ya arreglado, `docker compose up -d` dejaba MySQL healthy pero sin ninguna tabla. Los scripts de `docker-entrypoint-initdb.d` solo se ejecutan con el volumen vacío, y el arranque que había fallado ya lo había inicializado. Solución: `docker compose down -v` y levantar otra vez. Está en el README con un ojito bien grande.
+
+El seed v1 se inventaba el saldo de cada cuenta con un random y los movimientos con otro random, cada uno por su lado. Adrià lanzó sus comprobaciones el jueves y salió de todo: 1481 movimientos que dejaban la cuenta en negativo, las 412 cuentas sin cuadrar con sus movimientos, 1174 pagos con tarjeta sin tarjeta y 44 préstamos que empezaban antes de abrir la cuenta. Lo reescribí entero. Ahora se generan los eventos de todas las cuentas, se ordenan por fecha y se aplican uno a uno en céntimos (nada de floats). Si un cargo deja la cuenta en negativo no se hace, y si era una transferencia queda rechazada. El saldo final sale de ahí, y además hay un `CHECK (saldo >= 0)` en el esquema para que no vuelva a pasar ni queriendo.
+
+Los IBAN salían de `fake.iban()`, que da IBAN válidos... de 402 bancos distintos para 412 cuentas. Muy diverso todo, pero para un solo banco no cunde. Ahora se calculan a mano: entidad inventada 9026, oficina de la sucursal, los dos dígitos de control del CCC y el mod 97 del IBAN. Las tarjetas igual, con BIN propio y dígito Luhn.
+
+Al meter el CHECK de `usuarios` (o eres cliente o eres empleado) el initdb volvió a reventar con `ERROR 3823`. MySQL no deja usar en un CHECK una columna que está en una FK con acción referencial, y yo había puesto `ON DELETE SET NULL`. Fuera el SET NULL, que en un banco tampoco tiene sentido borrar un cliente y dejar su usuario por ahí suelto.
+
+El seed se ejecutaba en cada `docker compose up` y regeneraba la BD entera, así que cualquier cosa que tocaras a mano desaparecía. Ahora mira si hay clientes y, si los hay, devuelve `ALREADY_SEEDED` y no toca nada. Para regenerar está `--force`.
+
+En el PC de Adrià el 3306 está pillado por el MySQL de clase, así que el puerto del host pasó a ser `MYSQL_PORT` del `.env` (por defecto 3306).
+
+El domingo, probando desde cero, el seed a veces moría con `NO_DB_CONNECTION` y a veces no, que es lo peor que te puede pasar. El healthcheck hacía `mysqladmin ping -h localhost`, que va por socket, y durante el initdb MySQL levanta un servidor temporal que solo escucha por socket. El healthcheck daba healthy, arrancaba el seed, intentaba entrar por red a `db:3306` y nada. En los logs se ve clarito: el seed falla unos 3 segundos antes de que el servidor de verdad empiece a escuchar en el 3306. Ahora el ping va por `127.0.0.1` (TCP) y el seed reintenta 10 veces antes de rendirse. Tres arranques desde cero seguidos, los tres bien. Sabroso.
+
+Cosas más pequeñas. La comprobación de tarjetas caducadas de Adrià daba un falso positivo porque comparaba un DATETIME con la fecha de caducidad (la tarjeta vale todo ese día, arreglado con `DATE()`). Había préstamos a 10 años marcados como amortizados que empezaron hace dos meses, ahora el estado depende de las fechas. Y la columna `contraseña`: la ñ en MySQL funciona, pero el cliente `mysql` del contenedor arranca en latin1 y cualquier query que la nombre da error de sintaxis si no le pasas `--default-character-set=utf8mb4`. La ñ se queda (de momento) y el flag está en el README.
 
 ## 6. Riesgos pendientes
 
