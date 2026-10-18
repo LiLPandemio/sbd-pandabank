@@ -11,6 +11,7 @@
 
 import os
 import sys
+import time
 import random
 import hashlib
 import secrets
@@ -55,13 +56,17 @@ random.seed(config["semilla"])
 CIUDADES_SUCURSALES = ["Barcelona", "Madrid", "Valencia", "Sevilla", "Bilbao", "Zaragoza", "Malaga", "Girona"]
 
 
-def conectar():
-    try:
-        cnx = mysql.connector.connect(**database)
-        return cnx
-    except mysql.connector.Error as e:
-        print("[SEED] NO_DB_CONNECTION:", e)
-        return None
+def conectar(intentos=10):
+    #Reintenta por si mysql todavia esta arrancando (ver healthcheck del compose)
+    for i in range(1, intentos + 1):
+        try:
+            cnx = mysql.connector.connect(**database)
+            return cnx
+        except mysql.connector.Error as e:
+            print(f"[SEED] Intento {i}/{intentos} sin conexion: {e}")
+            time.sleep(3)
+    print("[SEED] NO_DB_CONNECTION")
+    return None
 
 
 def sin_tildes(txt):

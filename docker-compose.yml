@@ -12,10 +12,10 @@ services:
     image: mysql:8.4                                    #LTS, la 9.x no la quiero ni ver
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}       #Todo sale del .env
-      MYSQL_DATABASE: ${MYSQL_DATABASE}
-      MYSQL_USER: ${MYSQL_USER}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?falta MYSQL_ROOT_PASSWORD en el .env}   #Todo sale del .env
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-pandabank}
+      MYSQL_USER: ${MYSQL_USER:?falta MYSQL_USER en el .env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?falta MYSQL_PASSWORD en el .env}
       TZ: Europe/Madrid
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
     ports:
@@ -25,7 +25,11 @@ services:
       - db_data:/var/lib/mysql
       - ./db/init:/docker-entrypoint-initdb.d:ro       #OJITO: solo se ejecutan con el volumen VACIO
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      #OJITO: por TCP (127.0.0.1) y no por socket (localhost). Durante el initdb mysql levanta un
+      #server temporal SOLO con socket, y con localhost daba healthy antes de tiempo -> el seed
+      #intentaba conectar por red y petaba con NO_DB_CONNECTION (a veces si, a veces no...)
+      #test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -37,10 +41,10 @@ services:
     environment:
       DB_HOST: db                                       #Nombre del servicio, dentro de la red de docker
       DB_PORT: 3306
-      MYSQL_DATABASE: ${MYSQL_DATABASE}
-      MYSQL_USER: ${MYSQL_USER}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
-      DEMO_PASSWORD: ${DEMO_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-pandabank}
+      MYSQL_USER: ${MYSQL_USER:?falta MYSQL_USER en el .env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?falta MYSQL_PASSWORD en el .env}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?falta DEMO_PASSWORD en el .env}
     depends_on:
       db:
         condition: service_healthy                      #Hasta que mysql no este fresco lechuga no arranca
