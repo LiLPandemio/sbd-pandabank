@@ -2,7 +2,9 @@
 
 Grupo: X · Miembros: Adrià Vidosa, Marc Moreno
 
-Banca online (caso 2 del enunciado). BD en MySQL + app en Python, y hito a hito le vamos metiendo capas de seguridad. Ahora mismo estamos en M0: esquema, datos sintéticos y modelo de amenazas.
+Banca online (caso 2 del enunciado). BD en MySQL + app en Python, y hito a hito le vamos metiendo capas de seguridad. Ahora mismo estamos en M0: esquema, datos sintéticos y modelo de amenazas (etiqueta `M0`).
+
+Informe del hito: [docs/M0/SBD_GrupoX_M0.md](docs/M0/SBD_GrupoX_M0.md). Clasificación de datos completa: [docs/M0/clasificacion_datos.md](docs/M0/clasificacion_datos.md).
 
 ## Requisitos
 - Docker y Docker Compose
