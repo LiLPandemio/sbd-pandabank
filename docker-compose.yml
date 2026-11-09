@@ -16,6 +16,7 @@ services:
       MYSQL_DATABASE: ${MYSQL_DATABASE:-pandabank}
       MYSQL_USER: ${MYSQL_USER:?falta MYSQL_USER en el .env}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?falta MYSQL_PASSWORD en el .env}
+      MYSQL_DEMO_PASSWORD: ${MYSQL_DEMO_PASSWORD:?falta MYSQL_DEMO_PASSWORD en el .env}   #Usuarios de MySQL de prueba de M1
       TZ: Europe/Madrid
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
     ports:
