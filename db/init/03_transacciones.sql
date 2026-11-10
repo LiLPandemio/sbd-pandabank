@@ -122,4 +122,101 @@ BEGIN
     SET p_resultado = 'SUCCESS';
 END //
 
+#-------------------------------------------------------------------------
+# CONCESION DE PRESTAMO
+#-------------------------------------------------------------------------
+#Alta del prestamo ya aprobado + abono del importe en la cuenta + su movimiento (igual que hace el seed).
+#Regla de negocio: como mucho 2 prestamos vivos (aprobados) por cliente.
+#Nivel: SERIALIZABLE. El limite se decide CONTANDO filas, y eso es justo donde aparece la lectura
+#fantasma: dos altas a la vez para el mismo cliente cuentan 1, las dos pasan y el cliente acaba con 3.
+#En SERIALIZABLE el COUNT bloquea el rango de prestamos del cliente y la segunda alta tiene que esperar
+#TODO M2: que solo lo pueda conceder SU gestor o el director de su sucursal
+DROP PROCEDURE IF EXISTS sp_conceder_prestamo //
+CREATE PROCEDURE sp_conceder_prestamo(
+    IN  p_id_cuentas    INT UNSIGNED,
+    IN  p_id_empleados  INT UNSIGNED,
+    IN  p_importe       DECIMAL(12,2),
+    IN  p_tipo_interes  DECIMAL(5,3),
+    IN  p_plazo_meses   SMALLINT UNSIGNED,
+    OUT p_resultado     VARCHAR(64))
+BEGIN
+    DECLARE v_max_vivos   INT DEFAULT 2;                #Prestamos aprobados a la vez por cliente
+    DECLARE v_errno       INT;
+    DECLARE v_msg         VARCHAR(255);
+    DECLARE v_ahora       DATETIME DEFAULT NOW();
+    DECLARE v_puesto      VARCHAR(10) DEFAULT NULL;
+    DECLARE v_activo      TINYINT DEFAULT NULL;
+    DECLARE v_id_clientes INT UNSIGNED DEFAULT NULL;
+    DECLARE v_saldo       DECIMAL(12,2) DEFAULT NULL;
+    DECLARE v_estado      VARCHAR(10) DEFAULT NULL;
+    DECLARE v_vivos       INT;
+    DECLARE v_id_prestamo INT UNSIGNED;
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        GET DIAGNOSTICS CONDITION 1 v_errno = MYSQL_ERRNO, v_msg = MESSAGE_TEXT;
+        ROLLBACK;                                       #PASE LO QUE PASE, ROLLBACK
+        SET p_resultado = CASE v_errno
+            WHEN 1644 THEN v_msg
+            WHEN 1568 THEN 'TRANSACCION_YA_ABIERTA'
+            WHEN 1213 THEN 'DEADLOCK'                   #En SERIALIZABLE es mas facil que pase, se reintenta
+            WHEN 1205 THEN 'LOCK_TIMEOUT'
+            ELSE CONCAT('SOMETHING_WENT_WRONG ', v_errno)
+        END;
+    END;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND BEGIN END;
+
+    SET p_resultado = NULL;
+    SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+    START TRANSACTION;
+
+    #Limites sacados de lo que hay en el seed (3000-60000, 12-120 meses, 3.5-9.5 %), con algo de margen
+    IF p_importe IS NULL OR p_importe < 3000 OR p_importe > 60000 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'IMPORTE_INVALIDO';
+    END IF;
+    IF p_plazo_meses IS NULL OR p_plazo_meses < 12 OR p_plazo_meses > 120 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'PLAZO_INVALIDO';
+    END IF;
+    IF p_tipo_interes IS NULL OR p_tipo_interes <= 0 OR p_tipo_interes > 20 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'INTERES_INVALIDO';
+    END IF;
+
+    #Solo gestores y directores en activo conceden prestamos
+    SELECT puesto, activo INTO v_puesto, v_activo FROM empleados WHERE id_empleados = p_id_empleados;
+    IF v_puesto IS NULL OR v_activo = 0 OR v_puesto NOT IN ('gestor', 'director') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'EMPLEADO_NO_AUTORIZADO';
+    END IF;
+
+    #La cuenta donde se abona, bloqueada porque se le va a sumar el importe
+    SELECT id_clientes, saldo, estado INTO v_id_clientes, v_saldo, v_estado
+    FROM cuentas WHERE id_cuentas = p_id_cuentas
+    FOR UPDATE;
+    IF v_id_clientes IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'CUENTA_NO_EXISTE';
+    END IF;
+    IF v_estado <> 'activa' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'CUENTA_NO_ACTIVA';
+    END IF;
+
+    #OJITO: aqui esta la gracia del SERIALIZABLE. Este SELECT normal pasa a ser un SELECT ... FOR SHARE
+    #y bloquea los prestamos del cliente Y EL HUECO de detras en el indice, por lo que nadie puede
+    #meter un prestamo nuevo de este cliente hasta que acabemos
+    SELECT COUNT(*) INTO v_vivos FROM prestamos WHERE id_clientes = v_id_clientes AND estado = 'aprobado';
+    IF v_vivos >= v_max_vivos THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'LIMITE_PRESTAMOS';
+    END IF;
+
+    INSERT INTO prestamos (id_clientes, id_cuentas, id_empleados, importe, tipo_interes, plazo_meses, fecha_inicio, estado)
+    VALUES (v_id_clientes, p_id_cuentas, p_id_empleados, p_importe, p_tipo_interes, p_plazo_meses, DATE(v_ahora), 'aprobado');
+    SET v_id_prestamo = LAST_INSERT_ID();
+
+    UPDATE cuentas SET saldo = saldo + p_importe WHERE id_cuentas = p_id_cuentas;
+    INSERT INTO movimientos (id_cuentas, fecha, tipo, importe, saldo_resultante, concepto)
+    VALUES (p_id_cuentas, v_ahora, 'ingreso', p_importe, v_saldo + p_importe, CONCAT('Abono prestamo ', v_id_prestamo));
+    #TODO: las cuotas mensuales siguen sin existir (igual que en el seed)
+
+    COMMIT;
+    SET p_resultado = 'SUCCESS';
+END //
+
 DELIMITER ;
