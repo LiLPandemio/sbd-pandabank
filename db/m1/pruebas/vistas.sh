@@ -42,4 +42,10 @@ CREATE VIEW v_prueba_quien AS SELECT CURRENT_USER() AS current_user_dentro, USER
 GRANT SELECT ON v_prueba_quien TO 'cliente.demo'@'%';
 SQL
 echo "SELECT CURRENT_USER() AS current_user_fuera, v.* FROM v_prueba_quien v;" | $como cliente.demo
-echo "DROP VIEW v_prueba_quien;" | $como root
+#OJITO: DROP VIEW NO quita los GRANT de la vista, se quedan en mysql.tables_priv. Si otro dia alguien
+#crea una vista con el mismo nombre, cliente.demo ya la puede leer. Primero REVOKE y luego DROP
+$como root <<'SQL'
+REVOKE SELECT ON v_prueba_quien FROM 'cliente.demo'@'%';
+DROP VIEW v_prueba_quien;
+SELECT COUNT(*) AS grants_huerfanos FROM mysql.tables_priv WHERE Table_name = 'v_prueba_quien';
+SQL
