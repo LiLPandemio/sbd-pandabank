@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# +-----------------------------------------------------------------------+
+# |  @author     Marc Moreno (LiLPandemio)                                |
+# |  @email      marc.moreno@estudiant.enti.cat                           |
+# |  @project    sbd-pandabank                                            |
+# +-----------------------------------------------------------------------+
+# Lanza un escenario con DOS sesiones de mysql de verdad abiertas a la vez (dos conexiones
+# distintas, A y B) y les va mandando los pasos en el orden del fichero, con una pausa entre
+# paso y paso. Es lo mismo que tener dos terminales abiertas e ir copiando, pero repetible.
+#
+#   db/m1/dos_sesiones.sh db/m1/aislamiento/01_lectura_sucia.sql
+#   PAUSA=4 db/m1/dos_sesiones.sh ...                    -> mas tiempo entre pasos (por defecto 2 s)
+#
+# El escenario es un .sql partido en pasos con una linea "#[A] lo que hace" o "#[B] lo que hace".
+# Lo de debajo de cada marca se manda a esa sesion. Sale todo junto, con la hora y la sesion:
+#   17:20:01 A | mysql> SELECT ...
+# A y B entran con el usuario de la app (MYSQL_USER), NUNCA root. Hay una tercera sesion "R" (root)
+# que SOLO mira (information_schema.innodb_trx) para ver quien espera a quien, no toca datos.
+#
+# Si un paso se queda esperando un bloqueo no pasa nada: el script sigue con el siguiente paso
+# y el resultado del que esperaba sale mas tarde, con su hora y lo que ha tardado.
+# Para hacerlo a mano: dos terminales con "db/m1/como.sh app" y copiar cada paso en la suya.
+
+set -euo pipefail
+
+if [ $# -ne 1 ]; then
+    echo "uso: $0 <escenario.sql>" >&2
+    exit 1
+fi
+escenario=$(realpath "$1")                              #Ruta absoluta ANTES del cd
+PAUSA=${PAUSA:-2}
+cd "$(dirname "$0")/../.."                              #Raiz del repo
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/dos_sesiones.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+mkfifo "$tmp/A" "$tmp/B" "$tmp/R"
+
+ahora() { date +%T; }
+
+sesion() {
+    #Una conexion de mysql que lee de su fifo. --force para que un ERROR (deadlock, timeout...)
+    #no cierre la sesion, que en una consola de verdad tampoco se cierra
+    local s=$1 user pass
+    if [ "$s" = R ]; then user='root'; pass='MYSQL_ROOT_PASSWORD'; else user='$MYSQL_USER'; pass='MYSQL_PASSWORD'; fi
+    docker compose exec -T db sh -c "MYSQL_PWD=\"\$$pass\" mysql -u\"$user\" --default-character-set=utf8mb4 -t -vvv --force --unbuffered pandabank 2>&1" \
+        < "$tmp/$s" | awk -f db/m1/consola.awk | while IFS= read -r l; do printf '%s %s |%s\n' "$(ahora)" "$s" "${l:+ $l}"; done
+}
+
+sesion A &
+sesion B &
+sesion R &
+exec 3>"$tmp/A" 4>"$tmp/B" 5>"$tmp/R"                   #Abrir para escribir desbloquea a los mysql
+
+paso=""
+s=""
+mandar() {
+    [ -z "$s" ] && return 0
+    case "$s" in
+        A) printf '%s' "$paso" >&3 ;;
+        B) printf '%s' "$paso" >&4 ;;
+        R) printf '%s' "$paso" >&5 ;;
+    esac
+    sleep "$PAUSA"
+}
+
+while IFS= read -r linea || [ -n "$linea" ]; do
+    if [[ $linea =~ ^#\[([ABR])\][[:space:]]*(.*)$ ]]; then
+        mandar
+        s=${BASH_REMATCH[1]}
+        paso=""
+        echo
+        echo "$(ahora) $s | ---- ${BASH_REMATCH[2]}"
+    elif [[ -n "$s" && ! $linea =~ ^[[:space:]]*# ]]; then
+        paso+="$linea"$'\n'                             #Los comentarios normales no se mandan
+    fi
+done < "$escenario"
+mandar
+
+exec 3>&- 4>&- 5>&-                                     #EOF a las tres sesiones, mysql sale solo
+wait
