@@ -35,15 +35,19 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/dos_sesiones.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkfifo "$tmp/A" "$tmp/B" "$tmp/R"
 
-ahora() { date +%T; }
+#Hora con el printf de bash y no con date: date abre un proceso por linea y la sesion con mas salida
+#se quedaba atras, por lo que lineas del mismo segundo salian descolocadas entre A y B
+ahora() { printf '%(%T)T' -1; }
 
 sesion() {
     #Una conexion de mysql que lee de su fifo. --force para que un ERROR (deadlock, timeout...)
-    #no cierre la sesion, que en una consola de verdad tampoco se cierra
+    #no cierre la sesion, que en una consola de verdad tampoco se cierra.
+    #stdbuf -oL: sin el, mysql en batch suelta la sentencia cuando ACABA y una que se queda esperando
+    #un bloqueo salia con la hora del final, como si se hubiera mandado tarde
     local s=$1 user pass
     if [ "$s" = R ]; then user='root'; pass='MYSQL_ROOT_PASSWORD'; else user='$MYSQL_USER'; pass='MYSQL_PASSWORD'; fi
-    docker compose exec -T db sh -c "MYSQL_PWD=\"\$$pass\" mysql -u\"$user\" --default-character-set=utf8mb4 -t -vvv --force --unbuffered pandabank 2>&1" \
-        < "$tmp/$s" | awk -f db/m1/consola.awk | while IFS= read -r l; do printf '%s %s |%s\n' "$(ahora)" "$s" "${l:+ $l}"; done
+    docker compose exec -T db sh -c "MYSQL_PWD=\"\$$pass\" stdbuf -oL mysql -u\"$user\" --default-character-set=utf8mb4 -t -vvv --force --unbuffered pandabank 2>&1" \
+        < "$tmp/$s" | awk -f db/m1/consola.awk | while IFS= read -r l; do printf '%(%T)T %s |%s\n' -1 "$s" "${l:+ $l}"; done
 }
 
 sesion A &
