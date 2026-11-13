@@ -47,7 +47,7 @@ SELECT COUNT(*) AS transferencias, SUM(importe) AS total FROM transferencias WHE
 CALL sp_transferencia(5, 'ES3379451697775893713618', 'Bonifacio Cipriano Heras Comas', 120, 'Factura', @r);
 
 #[R] (root solo mira) quien espera a quien
-SELECT trx_mysql_thread_id AS conexion, trx_state, trx_isolation_level, LEFT(trx_query, 60) AS query FROM information_schema.innodb_trx ORDER BY trx_mysql_thread_id;
+SELECT trx_mysql_thread_id AS conexion, trx_state, trx_isolation_level, LEFT(REPLACE(trx_query, '\n', ' '), 60) AS query FROM information_schema.innodb_trx ORDER BY trx_mysql_thread_id;
 
 #[B] B repite la consulta, sigue igual, y hace COMMIT. Entonces A sigue
 SELECT COUNT(*) AS transferencias, SUM(importe) AS total FROM transferencias WHERE id_cuentas_origen = 5;
