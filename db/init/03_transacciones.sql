@@ -83,7 +83,10 @@ BEGIN
     WHERE id_cuentas IN (p_id_origen, v_id_destino)
     FOR UPDATE;
 
-    #Con la fila bloqueada nadie puede cambiar el saldo hasta nuestro COMMIT
+    #Con la fila bloqueada nadie puede cambiar el saldo hasta nuestro COMMIT.
+    #OJITO: esta es una lectura NORMAL. En REPEATABLE READ daria la foto que se saco en la busqueda por
+    #IBAN de arriba, o sea el saldo de ANTES de esperar al bloqueo (aislamiento/04_nivel_transferencia.sql).
+    #Por eso el procedimiento va en READ COMMITTED, donde cada lectura ve lo ultimo confirmado
     SELECT saldo, estado INTO v_saldo, v_estado FROM cuentas WHERE id_cuentas = p_id_origen;
     IF v_saldo IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'CUENTA_NO_EXISTE';
