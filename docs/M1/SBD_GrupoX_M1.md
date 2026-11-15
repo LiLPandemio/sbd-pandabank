@@ -126,6 +126,8 @@ Según la documentación de InnoDB, REPEATABLE READ con "FOR SHARE" en el COUNT 
 
 Todas las salidas son de un arranque desde cero (15/11, volumen vacío) lanzando las pruebas en el orden del README. Las salidas completas están en [evidencias/vistas.md](evidencias/vistas.md), [evidencias/transacciones.md](evidencias/transacciones.md) y [evidencias/aislamiento.md](evidencias/aislamiento.md). Aquí van extractos sin bordes de tabla ni líneas "Query OK".
 
+La secuencia completa se repite después otra vez desde cero siguiendo el README y sale lo mismo, salvo las horas, los ids de conexión y el orden de las filas de "innodb_trx" (que se ordenan por id de conexión).
+
 ### 4.1 Arranque
 
 ```
