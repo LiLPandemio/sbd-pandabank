@@ -10,6 +10,8 @@
 # Es un .sh y no un .sql porque la pass sale del .env (MYSQL_DEMO_PASSWORD) y en el
 # repo no va ninguna pass. El entrypoint de mysql lo ejecuta con source durante el
 # initdb, por eso se puede usar docker_process_sql (root por socket, BD = MYSQL_DATABASE).
+# OJITO: que NO sea ejecutable (sin chmod +x). Si lo es, el entrypoint lo EJECUTA en vez de hacerle
+# source y docker_process_sql no existe (ver docker-entrypoint.sh, el case de los *.sh)
 #
 # El nombre del usuario de MySQL TIENE que ser el de usuarios.usuario, si no las vistas
 # de filas no saben quien eres (ver 02_vistas.sql)

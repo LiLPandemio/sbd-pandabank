@@ -124,7 +124,186 @@ Según la documentación de InnoDB, REPEATABLE READ con "FOR SHARE" en el COUNT 
 
 ## 4. Evidencias
 
-Pendiente del arranque desde cero final. Las salidas completas irán en [evidencias/vistas.md](evidencias/vistas.md), [evidencias/transacciones.md](evidencias/transacciones.md) y [evidencias/aislamiento.md](evidencias/aislamiento.md).
+Todas las salidas son de un arranque desde cero (15/11, volumen vacío) lanzando las pruebas en el orden del README. Las salidas completas están en [evidencias/vistas.md](evidencias/vistas.md), [evidencias/transacciones.md](evidencias/transacciones.md) y [evidencias/aislamiento.md](evidencias/aislamiento.md). Aquí van extractos sin bordes de tabla ni líneas "Query OK".
+
+### 4.1 Arranque
+
+```
+$ docker compose logs db | grep initdb.d
+[Entrypoint]: /usr/local/bin/docker-entrypoint.sh: running /docker-entrypoint-initdb.d/01_schema.sql
+[Entrypoint]: /usr/local/bin/docker-entrypoint.sh: running /docker-entrypoint-initdb.d/02_vistas.sql
+[Entrypoint]: /usr/local/bin/docker-entrypoint.sh: running /docker-entrypoint-initdb.d/03_transacciones.sql
+[Entrypoint]: /usr/local/bin/docker-entrypoint.sh: sourcing /docker-entrypoint-initdb.d/04_usuarios_prueba.sh
+[M1] usuarios de prueba creados: cliente.demo, anabelen.garcia969, empleado.demo
+```
+
+El seed carga las mismas 13.646 filas que en M0 y "clasificacion.sql" sigue dando 5 columnas públicas, 44 internas, 34 confidenciales y 5 restringidas, ninguna sin clasificar.
+
+### 4.2 Vistas con usuarios reales
+
+La misma consulta con los dos clientes. Se piden las cuentas de los dos y cada uno recibe solo las suyas:
+
+```
+-- cliente.demo
+mysql> SELECT id_cuentas, iban FROM v_mis_cuentas WHERE id_cuentas IN (1, 4, 5, 6);
+|          1 | ES5090260475205139547211 |
+1 row in set (0.00 sec)
+-- anabelen.garcia969
+mysql> SELECT id_cuentas, iban FROM v_mis_cuentas WHERE id_cuentas IN (1, 4, 5, 6);
+|          4 | ES4690260623475643707312 |
+|          5 | ES1790260738811416377562 |
+|          6 | ES5090260374477789061900 |
+3 rows in set (0.00 sec)
+```
+
+Lo que tiene que fallar, falla:
+
+```
+-- cliente.demo
+mysql> SELECT * FROM cuentas LIMIT 1;
+ERROR 1142 (42000) at line 19: SELECT command denied to user 'cliente.demo'@'localhost' for table 'cuentas'
+mysql> UPDATE v_mis_cuentas SET saldo = 1000000;
+ERROR 1142 (42000) at line 23: UPDATE command denied to user 'cliente.demo'@'localhost' for table 'v_mis_cuentas'
+-- empleado.demo (12 clientes en v_mis_clientes, el 1 y el 4 no son suyos)
+mysql> SELECT id_clientes, nombre FROM v_mis_clientes WHERE id_clientes IN (1, 4);
+Empty set (0.00 sec)
+mysql> SELECT dni FROM v_clientes_publico LIMIT 1;
+ERROR 1054 (42S22) at line 17: Unknown column 'dni' in 'field list'
+mysql> SELECT dni, salario FROM empleados LIMIT 1;
+ERROR 1142 (42000) at line 20: SELECT command denied to user 'empleado.demo'@'localhost' for table 'empleados'
+```
+
+Root no es usuario de la app y las vistas de filas no le devuelven nada (406 cuentas en la tabla, 0 en "v_mis_cuentas"). Con "anabelen.garcia969" bloqueada en "usuarios" su vista sale vacía, y al desbloquearla vuelven sus 3 cuentas. Una vista DEFINER de prueba consultada por "cliente.demo" enseña por qué "USER()":
+
+```
+| current_user_fuera | current_user_dentro | user_dentro            |
+| cliente.demo@%     | root@localhost      | cliente.demo@localhost |
+```
+
+### 4.3 Transacciones con fallos provocados
+
+Resumen que saca el propio script ("esperado" es lo que tiene que devolver cada caso):
+
+```
+| n  | caso                          | esperado                    | resultado                   | ok |
+|  1 | T importe negativo            | IMPORTE_INVALIDO            | IMPORTE_INVALIDO            | OK |
+|  2 | T origen no existe            | CUENTA_NO_EXISTE            | CUENTA_NO_EXISTE            | OK |
+|  3 | T origen bloqueada            | CUENTA_NO_ACTIVA            | CUENTA_NO_ACTIVA            | OK |
+|  4 | T sin saldo                   | SALDO_INSUFICIENTE          | SALDO_INSUFICIENTE          | OK |
+|  5 | T misma cuenta                | MISMA_CUENTA                | MISMA_CUENTA                | OK |
+|  6 | T destino bloqueado           | CUENTA_DESTINO_NO_ACTIVA    | CUENTA_DESTINO_NO_ACTIVA    | OK |
+|  7 | T destino PandaBank no existe | CUENTA_DESTINO_NO_EXISTE    | CUENTA_DESTINO_NO_EXISTE    | OK |
+|  8 | T error de MySQL (NOT NULL)   | SOMETHING_WENT_WRONG 1048   | SOMETHING_WENT_WRONG 1048   | OK |
+|  9 | T fallo a mitad (abono)       | FALLO_PROVOCADO_EN_EL_ABONO | FALLO_PROVOCADO_EN_EL_ABONO | OK |
+| 10 | T con transaccion abierta     | TRANSACCION_YA_ABIERTA      | TRANSACCION_YA_ABIERTA      | OK |
+| 11 | P importe fuera de rango      | IMPORTE_INVALIDO            | IMPORTE_INVALIDO            | OK |
+| 12 | P plazo de 6 meses            | PLAZO_INVALIDO              | PLAZO_INVALIDO              | OK |
+| 13 | P lo concede un cajero        | EMPLEADO_NO_AUTORIZADO      | EMPLEADO_NO_AUTORIZADO      | OK |
+| 14 | P cuenta bloqueada            | CUENTA_NO_ACTIVA            | CUENTA_NO_ACTIVA            | OK |
+| 15 | P cliente con 2 vivos         | LIMITE_PRESTAMOS            | LIMITE_PRESTAMOS            | OK |
+| 16 | P fallo a mitad (abono)       | FALLO_PROVOCADO_EN_EL_ABONO | FALLO_PROVOCADO_EN_EL_ABONO | OK |
+| 17 | T interna                     | SUCCESS                     | SUCCESS                     | OK |
+| 18 | T externa                     | SUCCESS                     | SUCCESS                     | OK |
+| 19 | P concedido                   | SUCCESS                     | SUCCESS                     | OK |
+```
+
+Después de los 16 fallos ningún saldo ha cambiado, incluido el de la cuenta 6, a la que la sesión del caso 10 había sumado 1000 sin movimiento:
+
+```
+| cuentas_con_saldo_cambiado |
+|                          0 |
+| momento | transferencias | movimientos | prestamos | saldo_total |
+| antes   |            600 |       10098 |        80 |  4252755.04 |
+| despues |            600 |       10098 |        80 |  4252755.04 |
+```
+
+Los fallos a mitad sí llegaron a escribir antes del ROLLBACK. Los AUTO_INCREMENT que gastaron no se recuperan: la transferencia 601 y el préstamo 81 no existen, y los casos buenos son las transferencias 602 y 603 y el préstamo 82.
+
+"db/checks/comprobaciones.sql" da todo a 0 después de las pruebas y otra vez al final de los escenarios (514 transferencias completadas con su cargo y, al final, 519).
+
+### 4.4 Los tres problemas con dos sesiones
+
+A (conexión 31) y B (conexión 32), lectura sucia:
+
+```
+17:28:44 A | mysql> UPDATE cuentas SET saldo = saldo + 5000 WHERE id_cuentas = 6;
+17:28:46 B | ---- B mira el saldo de la 6 y ve los 5000 que A todavia no ha confirmado (LECTURA SUCIA)
+17:28:46 B | | 21008.53 |
+17:28:48 A | ---- El cheque no tiene fondos, A hace ROLLBACK
+17:28:50 B | | 16008.53 |
+17:28:56 B | ---- B solo ve lo confirmado, y tampoco se queda esperando a A
+17:28:56 B | | 16008.53 |
+```
+
+Lectura no repetible:
+
+```
+17:29:03 B | | 12645.47 |
+17:29:05 A | mysql> CALL sp_transferencia(4, 'ES5090260475205139547211', 'Salomé Álvarez Viñas', 300, 'Alquiler', @r);
+17:29:07 B | ---- B vuelve a leer el saldo en la MISMA transaccion y le sale otro (LECTURA NO REPETIBLE)
+17:29:07 B | | 12345.47 |
+17:29:09 B | ---- Ahora lo mismo con B en REPEATABLE READ
+17:29:13 B | ---- B lee lo mismo que al principio: trabaja sobre la foto del inicio de su transaccion
+17:29:13 B | | 12345.47 |
+```
+
+Lectura fantasma:
+
+```
+17:29:19 B | |              3 | 817.15 |
+17:29:21 A | mysql> CALL sp_transferencia(5, 'ES3379451697775893713618', 'Bonifacio Cipriano Heras Comas', 120, 'Factura', @r);
+17:29:23 B | ---- B repite la MISMA consulta y le sale una fila mas (LECTURA FANTASMA)
+17:29:23 B | |              4 | 937.15 |
+17:29:29 B | ---- En REPEATABLE READ el fantasma no aparece, la foto es la del principio
+17:29:29 B | |              4 | 937.15 |
+17:29:31 B | mysql> SELECT COUNT(*) AS transferencias, SUM(importe) AS total FROM transferencias WHERE id_cuentas_origen = 5 FOR SHARE;
+17:29:31 B | |              5 | 1057.15 |
+```
+
+### 4.5 El nivel elegido evita el problema
+
+Transferencia. A tiene la cuenta 2 bloqueada con un reintegro de 90 sin confirmar (de 100.95 a 10.95). B pide una transferencia de 50 desde una sesión en READ UNCOMMITTED, espera 4 segundos y decide con el saldo bueno:
+
+```
+17:29:49 B | mysql> CALL sp_transferencia(2, 'ES5090260475205139547211', 'Salomé Álvarez Viñas', 50, 'Regalo', @r);
+17:29:51 R | |       53 | LOCK WAIT | READ COMMITTED      | SELECT COUNT(*) INTO v_bloqueadas FROM cuentas     WHERE id_ |
+17:29:51 R | |       52 | PRIMARY    | X,REC_NOT_GAP | GRANTED     | 2         |
+17:29:51 R | |       53 | PRIMARY    | X,REC_NOT_GAP | GRANTED     | 1         |
+17:29:51 R | |       53 | PRIMARY    | X,REC_NOT_GAP | WAITING     | 2         |
+17:29:53 A | mysql> COMMIT;
+17:29:53 B | Query OK, 0 rows affected (4.01 sec)
+17:29:55 B | | SALDO_INSUFICIENTE |
+17:29:55 B | | READ-UNCOMMITTED   |
+```
+
+Los mismos pasos a mano en REPEATABLE READ (A saca otros 5 y B espera el bloqueo) y en SERIALIZABLE (dos transferencias a la cuenta 1):
+
+```
+17:30:03 B | mysql> SELECT saldo FROM cuentas WHERE id_cuentas = 2;
+17:30:03 B | | 10.95 |
+17:30:03 B | mysql> SELECT saldo FROM cuentas WHERE id_cuentas = 2 FOR UPDATE;
+17:30:03 B | |  5.95 |
+
+17:30:13 R | |       52 | iban       | S,REC_NOT_GAP | GRANTED     | 'ES5090260475205139547211', 1 |
+17:30:13 R | |       53 | iban       | S,REC_NOT_GAP | GRANTED     | 'ES5090260475205139547211', 1 |
+17:30:13 R | |       53 | PRIMARY    | X,REC_NOT_GAP | WAITING     | 1                             |
+```
+
+Préstamo. Parte 1 en REPEATABLE READ: los dos cuentan 1 vivo y el cliente 259 acaba con 3. Parte 2: A concede uno en SERIALIZABLE sin confirmar y B llama a "sp_conceder_prestamo", que espera en el COUNT y no concede:
+
+```
+17:30:31 A | |           53 |        344 | 15000.00 | 2026-09-06   |
+17:30:31 A | |           83 |        344 |  5000.00 | 2026-11-15   |
+17:30:31 A | |           84 |        345 |  7000.00 | 2026-11-15   |
+
+17:30:35 B | mysql> CALL sp_conceder_prestamo(345, 45, 7000, 7.0, 24, @r);
+17:30:37 R | |       61 | LOCK WAIT | SERIALIZABLE        | SELECT COUNT(*) INTO v_vivos FROM prestamos WHERE id_cliente |
+17:30:39 A | mysql> COMMIT;
+17:30:39 B | Query OK, 0 rows affected (4.01 sec)
+17:30:41 B | | LIMITE_PRESTAMOS |
+17:30:41 B | |           53 |        344 | 15000.00 | 2026-09-06   |
+17:30:41 B | |           85 |        344 |  5000.00 | 2026-11-15   |
+```
 
 ## 5. Problemas encontrados y cómo se resolvieron
 
