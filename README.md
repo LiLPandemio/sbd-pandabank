@@ -11,7 +11,7 @@ Informes:
 ## Requisitos
 - Docker y Docker Compose
 - Python 3.11+ (solo para lanzar el seed a mano, con Docker no hace falta)
-- bash, awk y mkfifo para los scripts de pruebas de `db/m1` (Linux o macOS, en Windows con WSL)
+- bash 4.2 o superior, awk y mkfifo para los scripts de pruebas de `db/m1`. Probado solo en Linux (en Windows con WSL). En macOS el bash de serie es el 3.2 y `dos_sesiones.sh` no tira, hace falta uno nuevo
 
 ## Puesta en marcha
 1. cp .env.example .env   # rellenar valores, en M1 hay uno nuevo: MYSQL_DEMO_PASSWORD
