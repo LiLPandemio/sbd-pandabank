@@ -59,6 +59,22 @@ SELECT COUNT(*) AS grants_que_quedan FROM mysql.tables_priv WHERE User IN ('CLIE
 SQL
 
 echo
+echo "########## IBAN con espacios en sp_transferencia ##########"
+#(adria) la cuenta 1 (cliente.demo) es ES5090260475205139547211. se le transfieren 10 desde la 4 (anabelen)
+#con el IBAN escrito con espacios, como sale en la libreta o en un pdf. en M1 la busqueda por iban no lo
+#encuentra, SUBSTRING(iban, 5, 4) da ' 902' y no '9026', por lo que va como transferencia a OTRO banco:
+#cargo en la 4 y a la 1 no le llega nada. y comprobaciones.sql no lo ve porque busca el iban tal cual
+$como root <<'SQL'
+SELECT id_cuentas, saldo FROM cuentas WHERE id_cuentas IN (1, 4);
+CALL sp_transferencia(4, 'ES50 9026 0475 2051 3954 7211', 'Salomé Álvarez Viñas', 10, 'IBAN con espacios', @r);
+SELECT @r;
+SELECT id_transferencias, iban_destino, importe, estado FROM transferencias ORDER BY id_transferencias DESC LIMIT 1;
+#movimientos de esa transferencia: si es interna tiene que haber 2 (cargo y abono)
+SELECT id_cuentas, tipo, importe FROM movimientos WHERE id_transferencias = (SELECT MAX(id_transferencias) FROM transferencias);
+SELECT id_cuentas, saldo FROM cuentas WHERE id_cuentas IN (1, 4);
+SQL
+
+echo
 echo "########## la cuenta de la app hace lo que quiere con la BD (va la ultima) ##########"
 #En M1 la imagen de mysql le da ALL sobre pandabank por ser MYSQL_USER
 $como app <<'SQL'
