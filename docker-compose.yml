@@ -18,13 +18,14 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?falta MYSQL_PASSWORD en el .env}
       MYSQL_DEMO_PASSWORD: ${MYSQL_DEMO_PASSWORD:?falta MYSQL_DEMO_PASSWORD en el .env}   #Usuarios de MySQL de prueba de M1
       TZ: Europe/Madrid
-    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
     ports:
       # puerto del host configurable en el .env, si no hay nada usa el 3306
-      - "${MYSQL_PORT:-3306}:3306"
+      # M2: SOLO en el 127.0.0.1 del host. Antes estaba en 0.0.0.0 y cualquiera de la red llegaba al 3306
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
     volumes:
       - db_data:/var/lib/mysql
       - ./db/init:/docker-entrypoint-initdb.d:ro       #OJITO: solo se ejecutan con el volumen VACIO
+      - ./db/conf/pandabank.cnf:/etc/mysql/conf.d/pandabank.cnf:ro   #M2: config bastionada (CIS), el charset va ahi
     healthcheck:
       #OJITO: por TCP (127.0.0.1) y no por socket (localhost). Durante el initdb mysql levanta un
       #server temporal SOLO con socket, y con localhost daba healthy antes de tiempo -> el seed

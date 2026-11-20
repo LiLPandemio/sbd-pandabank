@@ -1,0 +1,31 @@
+# +-----------------------------------------------------------------------+
+# |  @author     Marc Moreno (LiLPandemio)                                |
+# |  @email      marc.moreno@estudiant.enti.cat                           |
+# |  @project    sbd-pandabank                                            |
+# +-----------------------------------------------------------------------+
+# Config de MySQL de PandaBank (M2, bastionado). El compose la monta en /etc/mysql/conf.d/,
+# que la imagen incluye AL FINAL de su /etc/my.cnf, asi que lo de aqui manda sobre lo suyo.
+# El numero que va al lado es el control del CIS Oracle MySQL Community Server 8.4 v1.0.0
+# OJITO: mysql IGNORA un .cnf que pueda escribir cualquiera (666). Tiene que quedarse en 644
+
+[mysqld]
+#Lo que antes iba en el command del compose
+character-set-server      = utf8mb4
+collation-server          = utf8mb4_0900_ai_ci
+
+#Ficheros: ni importar ni exportar desde el server
+local_infile              = OFF                         #4.4 LOAD DATA LOCAL. Ya venia OFF, pero que conste
+secure_file_priv          = NULL                        #4.8 NULL = ni INTO OUTFILE ni LOAD DATA, ni siquiera root
+
+#Red y conexiones
+skip_name_resolve         = ON                          #Ya lo pone la imagen. Sin DNS: 'localhost' = socket y '127.0.0.1' = TCP
+require_secure_transport  = ON                          #8.1 por TCP solo con TLS (el socket ya cuenta como seguro)
+tls_version               = TLSv1.2,TLSv1.3
+mysqlx                    = OFF                         #X Protocol (33060), no lo usa nadie. Fuera
+max_user_connections      = 30                          #8.3 tope por cuenta (venia 0 = sin limite)
+
+#Contraseñas
+default_password_lifetime = 365                         #7.4 como mucho un año, las personales llevan 90 dias
+password_history          = 5                           #2.8 no se pueden repetir las 5 ultimas...
+password_reuse_interval   = 365                         #2.8 ...ni ninguna del ultimo año
+password_require_current  = ON                          #2.9 para cambiarte la tuya hay que dar la actual
