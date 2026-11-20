@@ -6,8 +6,10 @@
 # +-----------------------------------------------------------------------+
 # Generador de datos sinteticos de PandaBank. Todo sale de Faker, aqui no
 # hay ni un dato real. Lo lanza solo el servicio "seed" del compose, o a mano:
-#   python db/seed/generar_datos.py            -> si ya hay datos no hace nada
-#   python db/seed/generar_datos.py --force    -> OJITO: borra todo y regenera
+#   docker compose run --rm seed python generar_datos.py            -> si ya hay datos no hace nada
+#   docker compose run --rm seed python generar_datos.py --force    -> OJITO: borra todo y regenera
+# M2: entra con su propia cuenta (pandabank_carga, rol_carga) y SOLO desde 127.0.0.1, o sea desde el
+# contenedor seed, que comparte red con el de la BD. Lanzarlo con python desde el host ya no vale
 
 import os
 import sys
@@ -45,8 +47,9 @@ config["demo_password"]   = os.getenv("DEMO_PASSWORD")  #Pass de los 4 usuarios 
 database = {}
 database["host"]          = os.getenv("DB_HOST", "127.0.0.1")
 database["port"]          = int(os.getenv("DB_PORT", os.getenv("MYSQL_PORT", "3306")))  # MYSQL_PORT del .env
-database["user"]          = os.getenv("MYSQL_USER")     #NUNCA root
-database["password"]      = os.getenv("MYSQL_PASSWORD")
+#database["user"]         = os.getenv("MYSQL_USER")     #ADIOS en M2, la cuenta de la app ya no puede escribir en las tablas
+database["user"]          = os.getenv("DB_USER", "pandabank_carga")   #NUNCA root, ni la de la app
+database["password"]      = os.getenv("DB_PASSWORD", os.getenv("MYSQL_CARGA_PASSWORD"))
 database["database"]      = os.getenv("MYSQL_DATABASE", "pandabank")
 
 fake = Faker(config["locale"])
@@ -497,10 +500,12 @@ TABLAS = ["sucursales", "empleados", "clientes", "usuarios", "cuentas", "tarjeta
 
 def limpiar(cur):
     #Solo con --force, se borra todo y se genera de cero
-    cur.execute("SET FOREIGN_KEY_CHECKS = 0")
+    #M2: DELETE y no TRUNCATE. TRUNCATE pide el privilegio DROP (o sea, poder tirar la tabla) y la cuenta
+    #de carga no tiene DDL. TABLAS al reves ya va de hijas a madres, sin tocar FOREIGN_KEY_CHECKS
+    #OJITO: DELETE no reinicia el AUTO_INCREMENT. Da igual para el seed (mete los ids a mano), pero despues de
+    #las pruebas de M1 la siguiente transferencia ya no es la 601
     for tabla in reversed(TABLAS):
-        cur.execute(f"TRUNCATE TABLE {tabla}")
-    cur.execute("SET FOREIGN_KEY_CHECKS = 1")
+        cur.execute(f"DELETE FROM {tabla}")
 
 
 def resumen(cur):

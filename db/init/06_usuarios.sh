@@ -20,7 +20,29 @@ if [ -z "${MYSQL_DEMO_PASSWORD:-}" ]; then
     echo "[M2] NO_DEMO_PASSWORD: falta MYSQL_DEMO_PASSWORD en el .env"
     return 1                                            #Con el set -e del entrypoint el initdb se para aqui
 fi
+if [ -z "${MYSQL_CARGA_PASSWORD:-}" ]; then
+    echo "[M2] NO_CARGA_PASSWORD: falta MYSQL_CARGA_PASSWORD en el .env"
+    return 1
+fi
 
+#-------------------------------------------------------------------------
+# CUENTAS TECNICAS (marc)
+#-------------------------------------------------------------------------
+#Cuenta del seed. SOLO desde 127.0.0.1: el contenedor seed comparte la red del de la BD (network_mode
+#service:db en el compose), asi que ese es el unico sitio desde el que llega. Con skip_name_resolve
+#'127.0.0.1' es TCP por loopback y NO casa con el socket ('localhost'), ni con nada de fuera.
+#REQUIRE SSL ademas del require_secure_transport del cnf (8.2 del CIS), por si un dia alguien lo quita.
+#Sin FAILED_LOGIN_ATTEMPTS: si alguien la revienta a fallos, el seed no arranca (y no aporta nada)
+docker_process_sql <<EOSQL
+CREATE USER 'pandabank_carga'@'127.0.0.1' IDENTIFIED BY '${MYSQL_CARGA_PASSWORD}'
+    REQUIRE SSL WITH MAX_USER_CONNECTIONS 2;
+GRANT 'rol_carga'@'localhost' TO 'pandabank_carga'@'127.0.0.1';
+SET DEFAULT ROLE ALL TO 'pandabank_carga'@'127.0.0.1';
+EOSQL
+
+#-------------------------------------------------------------------------
+# CUENTAS DE PRUEBA, UNA POR ROL DE NEGOCIO (adria)
+#-------------------------------------------------------------------------
 #OJITO: la pass va entre comillas simples, que no lleve ninguna comilla simple dentro
 #Todas las de prueba igual: host localhost (solo socket, desde dentro del contenedor), caducan a los
 #90 dias, se bloquean 1 dia al 5o login fallido y como mucho 5 conexiones a la vez
@@ -65,4 +87,4 @@ SET DEFAULT ROLE ALL TO 'cliente.demo'@'localhost', 'anabelen.garcia969'@'localh
     'empleado.demo'@'localhost', 'mledesma1'@'localhost', 'auditor.demo'@'localhost', 'admin.demo'@'localhost';
 EOSQL
 
-echo "[M2] cuentas de prueba creadas con su rol: cliente.demo, anabelen.garcia969, nmateos5, empleado.demo, mledesma1, auditor.demo, admin.demo"
+echo "[M2] cuenta de carga (pandabank_carga) y cuentas de prueba con su rol: cliente.demo, anabelen.garcia969, nmateos5, empleado.demo, mledesma1, auditor.demo, admin.demo"

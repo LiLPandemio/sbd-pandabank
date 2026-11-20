@@ -17,6 +17,7 @@ services:
       MYSQL_USER: ${MYSQL_USER:?falta MYSQL_USER en el .env}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?falta MYSQL_PASSWORD en el .env}
       MYSQL_DEMO_PASSWORD: ${MYSQL_DEMO_PASSWORD:?falta MYSQL_DEMO_PASSWORD en el .env}   #Usuarios de MySQL de prueba de M1
+      MYSQL_CARGA_PASSWORD: ${MYSQL_CARGA_PASSWORD:?falta MYSQL_CARGA_PASSWORD en el .env}   #M2: cuenta del seed (pandabank_carga)
       TZ: Europe/Madrid
     ports:
       # puerto del host configurable en el .env, si no hay nada usa el 3306
@@ -40,12 +41,16 @@ services:
     build:
       context: .
       dockerfile: db/seed/Dockerfile
+    #M2: comparte la red del contenedor de la BD, por lo que para el seed mysql esta en 127.0.0.1. La cuenta
+    #de carga SOLO existe para 127.0.0.1, asi que nadie mas (ni el host ni otro contenedor) puede usarla
+    network_mode: "service:db"
     environment:
-      DB_HOST: db                                       #Nombre del servicio, dentro de la red de docker
+      #DB_HOST: db                                     #ADIOS, ahora va por la red del propio contenedor de la BD
+      DB_HOST: 127.0.0.1
       DB_PORT: 3306
       MYSQL_DATABASE: ${MYSQL_DATABASE:-pandabank}
-      MYSQL_USER: ${MYSQL_USER:?falta MYSQL_USER en el .env}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?falta MYSQL_PASSWORD en el .env}
+      DB_USER: pandabank_carga                          #M2: ya NO es la cuenta de la app, es la de carga (rol_carga)
+      DB_PASSWORD: ${MYSQL_CARGA_PASSWORD:?falta MYSQL_CARGA_PASSWORD en el .env}
       DEMO_PASSWORD: ${DEMO_PASSWORD:?falta DEMO_PASSWORD en el .env}
     depends_on:
       db:
