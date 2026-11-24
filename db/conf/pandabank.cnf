@@ -29,3 +29,13 @@ default_password_lifetime = 365                         #7.4 como mucho un año,
 password_history          = 5                           #2.8 no se pueden repetir las 5 ultimas...
 password_reuse_interval   = 365                         #2.8 ...ni ninguna del ultimo año
 password_require_current  = ON                          #2.9 para cambiarte la tuya hay que dar la actual
+
+#7.5 complejidad (componente validate_password, lo instala db/init/04_bastionado.sh). El loose- es porque las
+#variables no existen hasta que el componente esta cargado, y sin el mysql ni arranca en el primer initdb.
+#MEDIUM y no STRONG: STRONG solo añade el diccionario, y sin fichero de diccionario es lo mismo
+loose-validate_password.policy             = MEDIUM
+loose-validate_password.length             = 14
+loose-validate_password.mixed_case_count   = 1
+loose-validate_password.number_count       = 1
+loose-validate_password.special_char_count = 1
+loose-validate_password.check_user_name    = ON     #La pass no puede ser el nombre de la cuenta

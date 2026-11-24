@@ -14,12 +14,14 @@
 # El escenario es un .sql partido en pasos con una linea "#[A] lo que hace" o "#[B] lo que hace".
 # Lo de debajo de cada marca se manda a esa sesion. Sale todo junto, con la hora y la sesion:
 #   17:20:01 A | mysql> SELECT ...
-# A y B entran con el usuario de la app (MYSQL_USER), NUNCA root. Hay una tercera sesion "R" (root)
-# que SOLO mira (information_schema.innodb_trx) para ver quien espera a quien, no toca datos.
+# A y B entraban con el usuario de la app (MYSQL_USER). M2: ahora entran como ROOT. Los escenarios hacen
+# operaciones a pelo (UPDATE de saldos, INSERT de movimientos, DELETE de prestamos) y desde M2 eso solo lo
+# puede hacer root, la app tampoco (rol_app). Son pruebas del motor (bloqueos y aislamiento), no de permisos.
+# Hay una tercera sesion "R" (root) que SOLO mira (information_schema.innodb_trx) quien espera a quien.
 #
 # Si un paso se queda esperando un bloqueo no pasa nada: el script sigue con el siguiente paso
 # y el resultado del que esperaba sale mas tarde, con su hora y lo que ha tardado.
-# Para hacerlo a mano: dos terminales con "db/m1/como.sh app" y copiar cada paso en la suya.
+# Para hacerlo a mano: dos terminales con "db/m1/como.sh root" y copiar cada paso en la suya.
 
 set -euo pipefail
 
@@ -45,7 +47,8 @@ sesion() {
     #stdbuf -oL: sin el, mysql en batch suelta la sentencia cuando ACABA y una que se queda esperando
     #un bloqueo salia con la hora del final, como si se hubiera mandado tarde
     local s=$1 user pass
-    if [ "$s" = R ]; then user='root'; pass='MYSQL_ROOT_PASSWORD'; else user='$MYSQL_USER'; pass='MYSQL_PASSWORD'; fi
+    #if [ "$s" = R ]; then user='root'; pass='MYSQL_ROOT_PASSWORD'; else user='$MYSQL_USER'; pass='MYSQL_PASSWORD'; fi
+    user='root'; pass='MYSQL_ROOT_PASSWORD'                #M2: las tres como root, ver arriba
     docker compose exec -T db sh -c "MYSQL_PWD=\"\$$pass\" stdbuf -oL mysql -u\"$user\" --default-character-set=utf8mb4 -t -vvv --force --unbuffered pandabank 2>&1" \
         < "$tmp/$s" | awk -f db/m1/consola.awk | while IFS= read -r l; do printf '%(%T)T %s |%s\n' -1 "$s" "${l:+ $l}"; done
 }

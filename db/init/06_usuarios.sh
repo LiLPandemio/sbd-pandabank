@@ -38,6 +38,12 @@ CREATE USER 'pandabank_carga'@'127.0.0.1' IDENTIFIED BY '${MYSQL_CARGA_PASSWORD}
     REQUIRE SSL WITH MAX_USER_CONNECTIONS 2;
 GRANT 'rol_carga'@'localhost' TO 'pandabank_carga'@'127.0.0.1';
 SET DEFAULT ROLE ALL TO 'pandabank_carga'@'127.0.0.1';
+
+-- Cuenta de la app (MYSQL_USER). 04_bastionado.sh ya le ha quitado el ALL y la ha pasado a localhost,
+-- aqui solo recibe rol_app. TODO M3: el host cuando sepamos desde donde conecta la app
+GRANT 'rol_app'@'localhost' TO '${MYSQL_USER}'@'localhost';
+SET DEFAULT ROLE ALL TO '${MYSQL_USER}'@'localhost';
+ALTER USER '${MYSQL_USER}'@'localhost' WITH MAX_USER_CONNECTIONS 10;
 EOSQL
 
 #-------------------------------------------------------------------------
