@@ -32,7 +32,10 @@ services:
       #server temporal SOLO con socket, y con localhost daba healthy antes de tiempo -> el seed
       #intentaba conectar por red y petaba con NO_DB_CONNECTION (a veces si, a veces no...)
       #test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      #M2: y ademas que exista la marca del ultimo script del initdb (db/init/99_init_ok.sh). Si el initdb
+      #falla a medias, el restart levanta mysql con la BD a medias y sin esto daba healthy
+      #test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      test: ["CMD-SHELL", "test -f /var/lib/mysql/.pandabank_init_ok && mysqladmin ping -h 127.0.0.1 --silent"]
       interval: 5s
       timeout: 3s
       retries: 20
