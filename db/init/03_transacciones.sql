@@ -28,7 +28,7 @@ DELIMITER //
 DROP PROCEDURE IF EXISTS sp_transferencia //
 CREATE PROCEDURE sp_transferencia(
     IN  p_id_origen     INT UNSIGNED,
-    IN  p_iban_destino  VARCHAR(34),
+    IN  p_iban_destino  VARCHAR(42),                    #34 del IBAN mas largo + los espacios entre grupos de 4
     IN  p_beneficiario  VARCHAR(120),
     IN  p_importe       DECIMAL(12,2),
     IN  p_concepto      VARCHAR(140),
@@ -44,6 +44,7 @@ BEGIN
     DECLARE v_estado_dest VARCHAR(10) DEFAULT NULL;
     DECLARE v_id_transf   INT UNSIGNED;
     DECLARE v_bloqueadas  INT;
+    DECLARE v_iban        VARCHAR(42);                  #El IBAN destino normalizado (M2)
 
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
@@ -68,9 +69,18 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'IMPORTE_INVALIDO';
     END IF;
 
+    #FIX M2: el IBAN se normaliza antes de usarlo. Con espacios (ES50 9026 0475..., como sale en la libreta) la
+    #busqueda no lo encontraba y SUBSTRING(iban, 5, 4) daba ' 902' y no '9026', asi que iba como transferencia
+    #a OTRO banco: cargo en origen y a la cuenta de PandaBank no le llegaba nada. Ahora sin espacios ni guiones,
+    #en mayusculas y con forma de IBAN (2 letras, 2 digitos y el resto alfanumerico). Es lo que se guarda
+    SET v_iban = UPPER(REPLACE(REPLACE(TRIM(p_iban_destino), ' ', ''), '-', ''));
+    IF v_iban IS NULL OR CHAR_LENGTH(v_iban) NOT BETWEEN 15 AND 34 OR v_iban NOT REGEXP '^[A-Z]{2}[0-9]{2}[A-Z0-9]+$' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'IBAN_INVALIDO';
+    END IF;
+
     #Si el IBAN es nuestro es interna. Lectura normal, solo para saber el id (el IBAN no cambia nunca)
-    SELECT id_cuentas INTO v_id_destino FROM cuentas WHERE iban = p_iban_destino;
-    IF v_id_destino IS NULL AND SUBSTRING(p_iban_destino, 5, 4) = '9026' THEN     #9026 = entidad de PandaBank
+    SELECT id_cuentas INTO v_id_destino FROM cuentas WHERE iban = v_iban;
+    IF v_id_destino IS NULL AND SUBSTRING(v_iban, 5, 4) = '9026' THEN     #9026 = entidad de PandaBank
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'CUENTA_DESTINO_NO_EXISTE';    #Es nuestro y no existe, el dinero se iria a ninguna parte
     END IF;
     IF v_id_destino = p_id_origen THEN
@@ -106,7 +116,7 @@ BEGIN
 
     #A partir de aqui se escribe. Si algo peta a mitad, el handler deshace TODO lo de arriba
     INSERT INTO transferencias (id_cuentas_origen, iban_destino, beneficiario, importe, concepto, fecha, estado)
-    VALUES (p_id_origen, p_iban_destino, p_beneficiario, p_importe, p_concepto, v_ahora, 'completada');
+    VALUES (p_id_origen, v_iban, p_beneficiario, p_importe, p_concepto, v_ahora, 'completada');
     SET v_id_transf = LAST_INSERT_ID();
 
     UPDATE cuentas SET saldo = saldo - p_importe WHERE id_cuentas = p_id_origen;
