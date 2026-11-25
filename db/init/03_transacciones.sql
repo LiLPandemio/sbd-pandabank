@@ -14,6 +14,8 @@
 --
 -- OJITO: se llaman FUERA de una transaccion. Con una abierta el SET TRANSACTION peta (error 1568),
 -- el handler hace ROLLBACK de lo que hubiera abierto y devuelve TRANSACCION_YA_ABIERTA
+--
+-- M2: el DEFINER es pandabank_definer (cuenta bloqueada, ver 02_vistas.sql y 04_bastionado.sh) y no root
 
 SET NAMES utf8mb4;
 
@@ -26,13 +28,14 @@ DELIMITER //
 #tambien el abono en la cuenta destino con su movimiento (T05 de M0: o se hace todo o nada).
 #Nivel: READ COMMITTED + SELECT ... FOR UPDATE de las cuentas (la justificacion esta en el informe M1)
 DROP PROCEDURE IF EXISTS sp_transferencia //
-CREATE PROCEDURE sp_transferencia(
+CREATE DEFINER = 'pandabank_definer'@'localhost' PROCEDURE sp_transferencia(
     IN  p_id_origen     INT UNSIGNED,
     IN  p_iban_destino  VARCHAR(42),                    #34 del IBAN mas largo + los espacios entre grupos de 4
     IN  p_beneficiario  VARCHAR(120),
     IN  p_importe       DECIMAL(12,2),
     IN  p_concepto      VARCHAR(140),
     OUT p_resultado     VARCHAR(64))
+    SQL SECURITY DEFINER                                #M2: con los privilegios de pandabank_definer, no de root
 BEGIN
     DECLARE v_errno       INT;
     DECLARE v_msg         VARCHAR(255);
@@ -145,13 +148,14 @@ END //
 #En SERIALIZABLE el COUNT bloquea el rango de prestamos del cliente y la segunda alta tiene que esperar
 #TODO M2: que solo lo pueda conceder SU gestor o el director de su sucursal
 DROP PROCEDURE IF EXISTS sp_conceder_prestamo //
-CREATE PROCEDURE sp_conceder_prestamo(
+CREATE DEFINER = 'pandabank_definer'@'localhost' PROCEDURE sp_conceder_prestamo(
     IN  p_id_cuentas    INT UNSIGNED,
     IN  p_id_empleados  INT UNSIGNED,
     IN  p_importe       DECIMAL(12,2),
     IN  p_tipo_interes  DECIMAL(5,3),
     IN  p_plazo_meses   SMALLINT UNSIGNED,
     OUT p_resultado     VARCHAR(64))
+    SQL SECURITY DEFINER                                #M2: con los privilegios de pandabank_definer, no de root
 BEGIN
     DECLARE v_max_vivos   INT DEFAULT 2;                #Prestamos aprobados a la vez por cliente
     DECLARE v_errno       INT;

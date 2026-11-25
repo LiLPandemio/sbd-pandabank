@@ -9,6 +9,7 @@
 #   - fuera root@'%' (punto 2 del enunciado y 7.6)
 #   - la cuenta de la app sin el ALL que le da la imagen y sin '%' (5.9 y 7.6)
 #   - politica de contraseñas (7.5) y comprobar que las del .env la cumplen
+#   - privilegios del DEFINER de vistas y procedimientos (5.10)
 # Va DESPUES de vistas y procedimientos y ANTES de roles y cuentas (05_roles.sql y 06_usuarios.sh),
 # asi las cuentas de prueba ya se crean con la politica puesta.
 #
@@ -41,6 +42,33 @@ RENAME USER '${MYSQL_USER}'@'%' TO '${MYSQL_USER}'@'localhost';
 -- 7.5 Politica de contraseñas. La config (MEDIUM, 14 caracteres, mayuscula, minuscula, numero y
 -- simbolo, que no sea el nombre de la cuenta) esta en el cnf con loose-, el componente la coge al cargarse
 INSTALL COMPONENT 'file://component_validate_password';
+
+-- 5.10 Privilegios del DEFINER de vistas y procedimientos (la cuenta se crea en 02_vistas.sql). Lo justo
+-- para el codigo de 02 y 03, objeto a objeto. Lo RESTRINGIDO (dni, contraseña) y lo que ninguna vista saca
+-- (salario, direccion, fecha de nacimiento...) NO: si el dueño no lo puede leer, no hay vista ni
+-- procedimiento que lo saque, por mucho que se toquen.
+-- OJITO: todo por un rol (rol_definer) que es su rol POR DEFECTO, y no con GRANT directo a la cuenta. Con
+-- GRANT directo y sin ningun rol por defecto, en cuanto quien consulta tenia un rol activo (o sea siempre, todas
+-- las cuentas de negocio van por rol) la vista petaba con 1143 contra pandabank_definer aunque tuviera el
+-- privilegio. Como root o con GRANT directo a la vista iba bien. Con un rol por defecto en el definer, bien
+CREATE ROLE 'rol_definer'@'localhost';
+GRANT SELECT (id_clientes, nombre, apellidos, correo, telefono, ciudad, id_empleados, fecha_alta)
+      ON clientes TO 'rol_definer'@'localhost';
+GRANT SELECT (id_empleados, id_sucursales, nombre, apellidos, correo, puesto, activo)
+      ON empleados TO 'rol_definer'@'localhost';
+GRANT SELECT (id_usuarios, usuario, rol, id_clientes, id_empleados, activo)
+      ON usuarios TO 'rol_definer'@'localhost';
+GRANT SELECT         ON sucursales     TO 'rol_definer'@'localhost';
+GRANT SELECT, UPDATE ON cuentas        TO 'rol_definer'@'localhost';   -- UPDATE del saldo (y el FOR UPDATE lo pide)
+GRANT SELECT, INSERT ON movimientos    TO 'rol_definer'@'localhost';
+GRANT INSERT         ON transferencias TO 'rol_definer'@'localhost';
+GRANT SELECT, INSERT ON prestamos      TO 'rol_definer'@'localhost';   -- el COUNT de vivos y el alta
+-- El definer tambien tiene que poder ejecutar SUS procedimientos, si no ni root puede llamarlos (error 1370).
+-- El EXECUTE de fn_usuario_conectado va directo en 02_vistas.sql, porque mysql lo pide al crear las vistas
+GRANT EXECUTE ON PROCEDURE sp_transferencia     TO 'rol_definer'@'localhost';
+GRANT EXECUTE ON PROCEDURE sp_conceder_prestamo TO 'rol_definer'@'localhost';
+GRANT 'rol_definer'@'localhost' TO 'pandabank_definer'@'localhost';
+SET DEFAULT ROLE ALL TO 'pandabank_definer'@'localhost';
 EOSQL
 
 #Las pass de root y de la app las pone el entrypoint ANTES de que exista la politica, asi que se miran
