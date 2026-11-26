@@ -199,14 +199,20 @@ END //
 #Nivel: SERIALIZABLE. El limite se decide CONTANDO filas, y eso es justo donde aparece la lectura
 #fantasma: dos altas a la vez para el mismo cliente cuentan 1, las dos pasan y el cliente acaba con 3.
 #En SERIALIZABLE el COUNT bloquea el rango de prestamos del cliente y la segunda alta tiene que esperar
-#TODO M2: que solo lo pueda conceder SU gestor o el director de su sucursal
-DROP PROCEDURE IF EXISTS sp_conceder_prestamo //
-CREATE DEFINER = 'pandabank_definer'@'localhost' PROCEDURE sp_conceder_prestamo(
+#TODO M2: que solo lo pueda conceder SU gestor o el director de su sucursal -> HECHO, ver abajo
+#
+#M2 (marc): igual que la transferencia. El cuerpo de M1 pasa a sp_conceder_prestamo_base con p_comprobar_llamante:
+#  - sp_conceder_prestamo (la de M1): el empleado es el que llega en p_id_empleados. Ningun rol de negocio la tiene
+#  - sp_gestor_conceder_prestamo (rol_gestor y rol_director): el empleado es EL CONECTADO, y el cliente de la
+#    cuenta tiene que ser suyo o, si es director, de cualquier gestor de su sucursal
+DROP PROCEDURE IF EXISTS sp_conceder_prestamo_base //
+CREATE DEFINER = 'pandabank_definer'@'localhost' PROCEDURE sp_conceder_prestamo_base(
     IN  p_id_cuentas    INT UNSIGNED,
     IN  p_id_empleados  INT UNSIGNED,
     IN  p_importe       DECIMAL(12,2),
     IN  p_tipo_interes  DECIMAL(5,3),
     IN  p_plazo_meses   SMALLINT UNSIGNED,
+    IN  p_comprobar_llamante TINYINT,                   #1 = el empleado es el conectado y el cliente tiene que ser suyo
     OUT p_resultado     VARCHAR(64))
     SQL SECURITY DEFINER                                #M2: con los privilegios de pandabank_definer, no de root
 BEGIN
@@ -221,6 +227,7 @@ BEGIN
     DECLARE v_estado      VARCHAR(10) DEFAULT NULL;
     DECLARE v_vivos       INT;
     DECLARE v_id_prestamo INT UNSIGNED;
+    DECLARE v_asignado    INT DEFAULT 0;                #M2: el cliente es del empleado conectado (o de su sucursal)
 
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
@@ -251,6 +258,14 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'INTERES_INVALIDO';
     END IF;
 
+    #M2: con p_comprobar_llamante el empleado es el de la cuenta de MySQL conectada, NO el que venga por
+    #parametro (cualquiera podria poner el id de otro). Si no es un empleado activo, NULL y no pasa de aqui
+    IF p_comprobar_llamante = 1 THEN
+        SET p_id_empleados = NULL;
+        SELECT id_empleados INTO p_id_empleados FROM usuarios
+        WHERE usuario = fn_usuario_conectado() COLLATE utf8mb4_bin AND rol = 'empleado' AND activo = 1;
+    END IF;
+
     #Solo gestores y directores en activo conceden prestamos
     SELECT puesto, activo INTO v_puesto, v_activo FROM empleados WHERE id_empleados = p_id_empleados;
     IF v_puesto IS NULL OR v_activo = 0 OR v_puesto NOT IN ('gestor', 'director') THEN
@@ -261,6 +276,20 @@ BEGIN
     SELECT id_clientes, saldo, estado INTO v_id_clientes, v_saldo, v_estado
     FROM cuentas WHERE id_cuentas = p_id_cuentas
     FOR UPDATE;
+    #M2: el cliente de la cuenta tiene que ser suyo, o de un gestor de su sucursal si es director. Antes de mirar
+    #si existe o si esta activa: de un cliente que no lleva no se le cuenta nada
+    IF p_comprobar_llamante = 1 THEN
+        SELECT COUNT(*) INTO v_asignado
+        FROM clientes cl
+        JOIN empleados g  ON g.id_empleados = cl.id_empleados             #Su gestor
+        JOIN empleados yo ON yo.id_empleados = p_id_empleados             #El conectado
+        WHERE cl.id_clientes = v_id_clientes
+          AND (g.id_empleados = yo.id_empleados
+               OR (yo.puesto = 'director' AND g.id_sucursales = yo.id_sucursales));
+        IF v_asignado = 0 THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'CLIENTE_NO_ASIGNADO';
+        END IF;
+    END IF;
     IF v_id_clientes IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'CUENTA_NO_EXISTE';
     END IF;
@@ -287,6 +316,34 @@ BEGIN
 
     COMMIT;
     SET p_resultado = 'SUCCESS';
+END //
+
+#La de M1, mismos parametros (pruebas de M1 y escenarios de dos sesiones). El empleado es el que llega por
+#parametro, por eso ningun rol de negocio la tiene
+DROP PROCEDURE IF EXISTS sp_conceder_prestamo //
+CREATE DEFINER = 'pandabank_definer'@'localhost' PROCEDURE sp_conceder_prestamo(
+    IN  p_id_cuentas    INT UNSIGNED,
+    IN  p_id_empleados  INT UNSIGNED,
+    IN  p_importe       DECIMAL(12,2),
+    IN  p_tipo_interes  DECIMAL(5,3),
+    IN  p_plazo_meses   SMALLINT UNSIGNED,
+    OUT p_resultado     VARCHAR(64))
+    SQL SECURITY DEFINER
+BEGIN
+    CALL sp_conceder_prestamo_base(p_id_cuentas, p_id_empleados, p_importe, p_tipo_interes, p_plazo_meses, 0, p_resultado);
+END //
+
+#La del gestor y el director (rol_gestor, y rol_director por herencia). Sin p_id_empleados: es el conectado
+DROP PROCEDURE IF EXISTS sp_gestor_conceder_prestamo //
+CREATE DEFINER = 'pandabank_definer'@'localhost' PROCEDURE sp_gestor_conceder_prestamo(
+    IN  p_id_cuentas    INT UNSIGNED,
+    IN  p_importe       DECIMAL(12,2),
+    IN  p_tipo_interes  DECIMAL(5,3),
+    IN  p_plazo_meses   SMALLINT UNSIGNED,
+    OUT p_resultado     VARCHAR(64))
+    SQL SECURITY DEFINER
+BEGIN
+    CALL sp_conceder_prestamo_base(p_id_cuentas, NULL, p_importe, p_tipo_interes, p_plazo_meses, 1, p_resultado);
 END //
 
 DELIMITER ;

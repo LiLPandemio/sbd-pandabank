@@ -69,7 +69,9 @@ GRANT SELECT, INSERT ON prestamos      TO 'rol_definer'@'localhost';   -- el COU
 GRANT EXECUTE ON PROCEDURE sp_transferencia_base     TO 'rol_definer'@'localhost';
 GRANT EXECUTE ON PROCEDURE sp_transferencia          TO 'rol_definer'@'localhost';
 GRANT EXECUTE ON PROCEDURE sp_cliente_transferencia  TO 'rol_definer'@'localhost';
+GRANT EXECUTE ON PROCEDURE sp_conceder_prestamo_base TO 'rol_definer'@'localhost';
 GRANT EXECUTE ON PROCEDURE sp_conceder_prestamo      TO 'rol_definer'@'localhost';
+GRANT EXECUTE ON PROCEDURE sp_gestor_conceder_prestamo TO 'rol_definer'@'localhost';
 GRANT 'rol_definer'@'localhost' TO 'pandabank_definer'@'localhost';
 SET DEFAULT ROLE ALL TO 'pandabank_definer'@'localhost';
 EOSQL

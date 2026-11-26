@@ -10,6 +10,7 @@
 --   v_clientes_publico, v_empleados_directorio  -> filtran COLUMNAS (fuera lo sensible)
 --   v_mis_cuentas, v_mis_movimientos           -> filtran FILAS, el cliente solo ve lo suyo
 --   v_mis_clientes                             -> filtra FILAS y COLUMNAS, el gestor solo ve a sus clientes y sin DNI
+--   v_clientes_sucursal (M2)                   -> igual pero el director, los de toda su sucursal
 -- Los roles de negocio tienen que ir SIEMPRE por aqui y no por las tablas (en M2 se cierra con GRANT)
 --
 -- Las de filas saben quien eres porque el usuario de MySQL se llama igual que el de la app
@@ -120,7 +121,7 @@ WHERE u.usuario = fn_usuario_conectado() COLLATE utf8mb4_bin
 
 #Clientes que tiene asignados el gestor conectado (amenaza T04 de M0, el gestor cotilla).
 #Ve el contacto, que lo necesita para llevarlos, y el saldo total, pero NO el DNI ni la fecha de nacimiento
-#TODO: el director tendria que ver los de toda su sucursal, lo miramos con los roles de M2
+#TODO: el director tendria que ver los de toda su sucursal, lo miramos con los roles de M2 -> M2: v_clientes_sucursal
 CREATE OR REPLACE DEFINER = 'pandabank_definer'@'localhost' SQL SECURITY DEFINER VIEW v_mis_clientes AS
 SELECT cl.id_clientes,
        cl.nombre,
@@ -137,3 +138,26 @@ LEFT JOIN cuentas c ON c.id_clientes  = cl.id_clientes
 WHERE u.usuario = fn_usuario_conectado() COLLATE utf8mb4_bin
   AND u.activo = 1
 GROUP BY cl.id_clientes;
+
+#M2: clientes de TODA la sucursal del director conectado (los que lleva cualquier gestor de su sucursal), lo
+#mismo que v_mis_clientes mas quien es su gestor. Solo si el conectado es director de verdad (puesto en
+#empleados): si alguien le da rol_director a quien no toca, la vista le sale vacia igual
+CREATE OR REPLACE DEFINER = 'pandabank_definer'@'localhost' SQL SECURITY DEFINER VIEW v_clientes_sucursal AS
+SELECT cl.id_clientes,
+       cl.nombre,
+       cl.apellidos,
+       cl.correo,
+       cl.telefono,
+       cl.ciudad,
+       cl.fecha_alta,
+       CONCAT(g.nombre, ' ', g.apellidos) AS gestor,
+       COUNT(c.id_cuentas)               AS n_cuentas,
+       IFNULL(SUM(c.saldo), 0)           AS saldo_total
+FROM usuarios u
+JOIN empleados d   ON d.id_empleados  = u.id_empleados AND d.puesto = 'director' AND d.activo = 1
+JOIN empleados g   ON g.id_sucursales = d.id_sucursales                  #Todos los de su sucursal
+JOIN clientes  cl  ON cl.id_empleados = g.id_empleados
+LEFT JOIN cuentas c ON c.id_clientes  = cl.id_clientes
+WHERE u.usuario = fn_usuario_conectado() COLLATE utf8mb4_bin
+  AND u.activo = 1
+GROUP BY cl.id_clientes, g.id_empleados;

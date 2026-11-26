@@ -1,6 +1,7 @@
 -- +-----------------------------------------------------------------------+
--- |  @author     Adria Vidosa (Aty)                                       |
+-- |  @author     Adria Vidosa (Aty), Marc Moreno (LiLPandemio)             |
 -- |  @email      adria.vidosa@estudiant.enti.cat                          |
+-- |              marc.moreno@estudiant.enti.cat                           |
 -- |  @project    sbd-pandabank                                            |
 -- +-----------------------------------------------------------------------+
 -- Roles de PandaBank (M2). Es la matriz de docs/M2/matriz_rbac.md pasada a SQL, si se toca
@@ -38,9 +39,13 @@ GRANT SELECT ON pandabank.v_empleados_directorio TO 'rol_empleado'@'localhost';
 #Gestor = ventanilla + sus clientes asignados
 GRANT 'rol_empleado'@'localhost'                 TO 'rol_gestor'@'localhost';
 GRANT SELECT ON pandabank.v_mis_clientes         TO 'rol_gestor'@'localhost';
+#(marc) conceder prestamos a SUS clientes, sp_gestor_conceder_prestamo lo comprueba. sp_conceder_prestamo NO
+GRANT EXECUTE ON PROCEDURE pandabank.sp_gestor_conceder_prestamo TO 'rol_gestor'@'localhost';
 
-#Director = gestor + los clientes de toda su sucursal (la vista va aparte)
+#Director = gestor + los clientes de toda su sucursal. Los prestamos a los de su sucursal le llegan por
+#la misma sp_gestor_conceder_prestamo (heredada), que mira si es director
 GRANT 'rol_gestor'@'localhost'                   TO 'rol_director'@'localhost';
+GRANT SELECT ON pandabank.v_clientes_sucursal    TO 'rol_director'@'localhost';
 
 #Auditor: solo lectura. El registro y la integridad van con sus vistas
 GRANT SELECT ON pandabank.v_empleados_directorio TO 'rol_auditor'@'localhost';
