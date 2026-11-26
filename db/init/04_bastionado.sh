@@ -57,12 +57,14 @@ GRANT SELECT (id_clientes, nombre, apellidos, correo, telefono, ciudad, id_emple
       ON clientes TO 'rol_definer'@'localhost';
 GRANT SELECT (id_empleados, id_sucursales, nombre, apellidos, correo, puesto, activo)
       ON empleados TO 'rol_definer'@'localhost';
-GRANT SELECT (id_usuarios, usuario, rol, id_clientes, id_empleados, activo)
+GRANT SELECT (id_usuarios, usuario, rol, id_clientes, id_empleados, activo, intentos_fallidos, ultimo_login, fecha_creacion)
       ON usuarios TO 'rol_definer'@'localhost';
+GRANT UPDATE (activo, intentos_fallidos) ON usuarios TO 'rol_definer'@'localhost';   -- (adria) el UPDATE del admin por v_usuarios_app
 GRANT SELECT         ON sucursales     TO 'rol_definer'@'localhost';
 GRANT SELECT, UPDATE ON cuentas        TO 'rol_definer'@'localhost';   -- UPDATE del saldo (y el FOR UPDATE lo pide)
 GRANT SELECT, INSERT ON movimientos    TO 'rol_definer'@'localhost';
-GRANT INSERT         ON transferencias TO 'rol_definer'@'localhost';
+GRANT SELECT, INSERT ON transferencias TO 'rol_definer'@'localhost';   -- (adria) SELECT para v_control_integridad
+GRANT SELECT         ON auditoria      TO 'rol_definer'@'localhost';   -- (adria) v_auditoria. Solo leer, ni el definer escribe
 GRANT SELECT, INSERT ON prestamos      TO 'rol_definer'@'localhost';   -- el COUNT de vivos y el alta
 -- El definer tambien tiene que poder ejecutar SUS procedimientos, si no ni root puede llamarlos (error 1370).
 -- El EXECUTE de fn_usuario_conectado va directo en 02_vistas.sql, porque mysql lo pide al crear las vistas

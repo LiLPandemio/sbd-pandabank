@@ -1,6 +1,7 @@
 -- +-----------------------------------------------------------------------+
--- |  @author     Marc Moreno (LiLPandemio)                                |
+-- |  @author     Marc Moreno (LiLPandemio), Adria Vidosa (Aty)            |
 -- |  @email      marc.moreno@estudiant.enti.cat                           |
+-- |              adria.vidosa@estudiant.enti.cat                          |
 -- |  @project    sbd-pandabank                                            |
 -- +-----------------------------------------------------------------------+
 -- Vistas de seguridad de PandaBank (M1). Se cargan despues del esquema
@@ -11,6 +12,7 @@
 --   v_mis_cuentas, v_mis_movimientos           -> filtran FILAS, el cliente solo ve lo suyo
 --   v_mis_clientes                             -> filtra FILAS y COLUMNAS, el gestor solo ve a sus clientes y sin DNI
 --   v_clientes_sucursal (M2)                   -> igual pero el director, los de toda su sucursal
+--   v_auditoria, v_usuarios_app, v_control_integridad (M2) -> para auditor y admin, ver abajo
 -- Los roles de negocio tienen que ir SIEMPRE por aqui y no por las tablas (en M2 se cierra con GRANT)
 --
 -- Las de filas saben quien eres porque el usuario de MySQL se llama igual que el de la app
@@ -161,3 +163,71 @@ LEFT JOIN cuentas c ON c.id_clientes  = cl.id_clientes
 WHERE u.usuario = fn_usuario_conectado() COLLATE utf8mb4_bin
   AND u.activo = 1
 GROUP BY cl.id_clientes, g.id_empleados;
+
+#-------------------------------------------------------------------------
+# VISTAS PARA AUDITOR Y ADMIN (M2, adria)
+#-------------------------------------------------------------------------
+#Registro de actividad para el auditor (y el admin). Lo mismo que la tabla pero con el nombre y el rol del
+#usuario en vez del id, que es lo que hace falta para revisarlo. Solo lectura, nadie de negocio toca auditoria
+CREATE OR REPLACE DEFINER = 'pandabank_definer'@'localhost' SQL SECURITY DEFINER VIEW v_auditoria AS
+SELECT a.id_auditoria,
+       a.fecha,
+       u.usuario,                                       #NULL = login fallido con un usuario que no existe
+       u.rol,
+       a.accion,
+       a.tabla_afectada,
+       a.id_registro,
+       a.ip,
+       a.detalle
+FROM auditoria a
+LEFT JOIN usuarios u ON u.id_usuarios = a.id_usuarios;
+
+#Usuarios de la app para el admin, SIN la contraseña. Una sola tabla y sin agregados, por lo que se puede hacer
+#UPDATE a traves de la vista. El admin solo tiene UPDATE de activo e intentos_fallidos (05_roles.sql): puede
+#bloquear, desbloquear y resetear intentos, pero no cambiar el rol ni de quien es el usuario
+CREATE OR REPLACE DEFINER = 'pandabank_definer'@'localhost' SQL SECURITY DEFINER VIEW v_usuarios_app AS
+SELECT id_usuarios,
+       usuario,
+       rol,
+       activo,
+       intentos_fallidos,
+       ultimo_login,
+       fecha_creacion
+FROM usuarios;
+
+#Las comprobaciones de db/checks/comprobaciones.sql que tienen que dar 0, como vista para el auditor (lo pendiente
+#de M0: que el auditor pueda revisar los datos sin ser root). Solo cuenta, no saca ni una fila, asi que ve si algo
+#no cuadra sin ver saldos ni clientes. El detalle sigue en comprobaciones.sql, para root.
+#Fuera la de tarjetas caducadas: necesita tarjetas.caducidad, que es RESTRINGIDO y el definer no lo lee
+CREATE OR REPLACE DEFINER = 'pandabank_definer'@'localhost' SQL SECURITY DEFINER VIEW v_control_integridad AS
+SELECT 'cuentas_saldo_negativo' AS control, COUNT(*) AS incidencias FROM cuentas WHERE saldo < 0
+UNION ALL
+SELECT 'movimientos_saldo_negativo', COUNT(*) FROM movimientos WHERE saldo_resultante < 0
+UNION ALL
+SELECT 'saldo_no_cuadra_con_suma', COUNT(*)
+FROM cuentas c
+LEFT JOIN (SELECT id_cuentas, SUM(importe) AS total FROM movimientos GROUP BY id_cuentas) m ON m.id_cuentas = c.id_cuentas
+WHERE c.saldo <> IFNULL(m.total, 0)
+UNION ALL
+SELECT 'pagos_sin_tarjeta', COUNT(*) FROM movimientos WHERE tipo = 'pago_tarjeta' AND id_tarjetas IS NULL
+UNION ALL
+SELECT 'completadas_sin_cargo', COUNT(*)
+FROM transferencias t
+WHERE t.estado = 'completada'
+  AND NOT EXISTS (SELECT 1 FROM movimientos m
+                  WHERE m.id_transferencias = t.id_transferencias AND m.id_cuentas = t.id_cuentas_origen AND m.importe = -t.importe)
+UNION ALL
+SELECT 'internas_sin_abono', COUNT(*)
+FROM transferencias t
+JOIN cuentas d ON d.iban = t.iban_destino
+WHERE t.estado = 'completada'
+  AND NOT EXISTS (SELECT 1 FROM movimientos m
+                  WHERE m.id_transferencias = t.id_transferencias AND m.id_cuentas = d.id_cuentas AND m.importe = t.importe)
+UNION ALL
+SELECT 'no_completadas_con_movimiento', COUNT(*)
+FROM transferencias t JOIN movimientos m ON m.id_transferencias = t.id_transferencias
+WHERE t.estado <> 'completada'
+UNION ALL
+SELECT 'prestamos_antes_de_cuenta', COUNT(*)
+FROM prestamos p JOIN cuentas c ON c.id_cuentas = p.id_cuentas
+WHERE p.fecha_inicio < c.fecha_apertura;

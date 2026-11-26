@@ -47,10 +47,15 @@ GRANT EXECUTE ON PROCEDURE pandabank.sp_gestor_conceder_prestamo TO 'rol_gestor'
 GRANT 'rol_gestor'@'localhost'                   TO 'rol_director'@'localhost';
 GRANT SELECT ON pandabank.v_clientes_sucursal    TO 'rol_director'@'localhost';
 
-#Auditor: solo lectura. El registro y la integridad van con sus vistas
+#Auditor: solo lectura. El registro, la integridad de los datos (solo recuentos) y el directorio
+GRANT SELECT ON pandabank.v_auditoria            TO 'rol_auditor'@'localhost';
+GRANT SELECT ON pandabank.v_control_integridad   TO 'rol_auditor'@'localhost';
 GRANT SELECT ON pandabank.v_empleados_directorio TO 'rol_auditor'@'localhost';
 
-#Admin de la app: gestiona usuarios de la app, NO ve datos de clientes
+#Admin de la app: gestiona usuarios de la app, NO ve datos de clientes. UPDATE solo de dos columnas de la
+#vista: bloquear o desbloquear y resetear intentos. Ni rol, ni usuario, ni a quien pertenece (error 1143)
+GRANT SELECT, UPDATE (activo, intentos_fallidos) ON pandabank.v_usuarios_app TO 'rol_admin'@'localhost';
+GRANT SELECT ON pandabank.v_auditoria            TO 'rol_admin'@'localhost';
 GRANT SELECT ON pandabank.v_empleados_directorio TO 'rol_admin'@'localhost';
 
 #-------------------------------------------------------------------------
