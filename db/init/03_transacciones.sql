@@ -27,13 +27,20 @@ DELIMITER //
 #Cargo en la cuenta origen + la transferencia + su movimiento. Si el IBAN destino es de PandaBank
 #tambien el abono en la cuenta destino con su movimiento (T05 de M0: o se hace todo o nada).
 #Nivel: READ COMMITTED + SELECT ... FOR UPDATE de las cuentas (la justificacion esta en el informe M1)
-DROP PROCEDURE IF EXISTS sp_transferencia //
-CREATE DEFINER = 'pandabank_definer'@'localhost' PROCEDURE sp_transferencia(
+#
+#M2 (adria): el cuerpo de M1 pasa a sp_transferencia_base con un parametro mas, p_solo_titular. Por fuera hay dos:
+#  - sp_transferencia (la de M1, mismos parametros): no mira quien llama. Para root y lo tecnico, ningun rol de negocio la tiene
+#  - sp_cliente_transferencia: la del cliente, solo desde SUS cuentas. Es la unica que tiene rol_cliente
+#La comprobacion va DENTRO de la transaccion de la base y no en un procedimiento que lea antes de llamar:
+#con autocommit=0 (mysql-connector en M3) esa lectura ya abriria transaccion y el SET TRANSACTION peta (1568)
+DROP PROCEDURE IF EXISTS sp_transferencia_base //
+CREATE DEFINER = 'pandabank_definer'@'localhost' PROCEDURE sp_transferencia_base(
     IN  p_id_origen     INT UNSIGNED,
     IN  p_iban_destino  VARCHAR(42),                    #34 del IBAN mas largo + los espacios entre grupos de 4
     IN  p_beneficiario  VARCHAR(120),
     IN  p_importe       DECIMAL(12,2),
     IN  p_concepto      VARCHAR(140),
+    IN  p_solo_titular  TINYINT,                        #1 = la cuenta origen tiene que ser del cliente conectado
     OUT p_resultado     VARCHAR(64))
     SQL SECURITY DEFINER                                #M2: con los privilegios de pandabank_definer, no de root
 BEGIN
@@ -48,6 +55,7 @@ BEGIN
     DECLARE v_id_transf   INT UNSIGNED;
     DECLARE v_bloqueadas  INT;
     DECLARE v_iban        VARCHAR(42);                  #El IBAN destino normalizado (M2)
+    DECLARE v_es_suya     INT DEFAULT 0;                #M2: la cuenta origen es del cliente conectado
 
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
@@ -67,6 +75,22 @@ BEGIN
     SET p_resultado = NULL;
     SET TRANSACTION ISOLATION LEVEL READ COMMITTED;     #Solo para la SIGUIENTE transaccion, la sesion se queda como estaba
     START TRANSACTION;
+
+    #M2: si llama un cliente, la cuenta origen TIENE que ser suya (por la cuenta de MySQL conectada, igual que las
+    #vistas). Lo primero de todo, antes de mirar importe, saldo o estado: de una cuenta que no es suya no se le
+    #cuenta nada, ni siquiera si existe. Usuario de la app bloqueado (activo = 0) = no puede
+    IF p_solo_titular = 1 THEN
+        SELECT COUNT(*) INTO v_es_suya
+        FROM cuentas c
+        JOIN usuarios u ON u.id_clientes = c.id_clientes
+        WHERE c.id_cuentas = p_id_origen
+          AND u.usuario = fn_usuario_conectado() COLLATE utf8mb4_bin
+          AND u.rol = 'cliente'
+          AND u.activo = 1;
+        IF v_es_suya = 0 THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'CUENTA_NO_AUTORIZADA';
+        END IF;
+    END IF;
 
     IF p_importe IS NULL OR p_importe <= 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'IMPORTE_INVALIDO';
@@ -136,6 +160,35 @@ BEGIN
 
     COMMIT;
     SET p_resultado = 'SUCCESS';
+END //
+
+#La de M1, con los mismos parametros (la usan las pruebas de M1 y los escenarios de dos sesiones). NO mira
+#quien llama, por eso ningun rol de negocio la tiene
+DROP PROCEDURE IF EXISTS sp_transferencia //
+CREATE DEFINER = 'pandabank_definer'@'localhost' PROCEDURE sp_transferencia(
+    IN  p_id_origen     INT UNSIGNED,
+    IN  p_iban_destino  VARCHAR(42),
+    IN  p_beneficiario  VARCHAR(120),
+    IN  p_importe       DECIMAL(12,2),
+    IN  p_concepto      VARCHAR(140),
+    OUT p_resultado     VARCHAR(64))
+    SQL SECURITY DEFINER
+BEGIN
+    CALL sp_transferencia_base(p_id_origen, p_iban_destino, p_beneficiario, p_importe, p_concepto, 0, p_resultado);
+END //
+
+#La del cliente (rol_cliente): la misma transferencia pero solo desde una cuenta suya
+DROP PROCEDURE IF EXISTS sp_cliente_transferencia //
+CREATE DEFINER = 'pandabank_definer'@'localhost' PROCEDURE sp_cliente_transferencia(
+    IN  p_id_origen     INT UNSIGNED,
+    IN  p_iban_destino  VARCHAR(42),
+    IN  p_beneficiario  VARCHAR(120),
+    IN  p_importe       DECIMAL(12,2),
+    IN  p_concepto      VARCHAR(140),
+    OUT p_resultado     VARCHAR(64))
+    SQL SECURITY DEFINER
+BEGIN
+    CALL sp_transferencia_base(p_id_origen, p_iban_destino, p_beneficiario, p_importe, p_concepto, 1, p_resultado);
 END //
 
 #-------------------------------------------------------------------------

@@ -28,6 +28,8 @@ CREATE ROLE 'rol_cliente'@'localhost', 'rol_empleado'@'localhost', 'rol_gestor'@
 #Cliente: lo suyo y nada mas (las vistas filtran por la cuenta de MySQL conectada)
 GRANT SELECT ON pandabank.v_mis_cuentas          TO 'rol_cliente'@'localhost';
 GRANT SELECT ON pandabank.v_mis_movimientos      TO 'rol_cliente'@'localhost';
+#Transferir, solo desde sus cuentas (sp_cliente_transferencia lo comprueba). sp_transferencia NO
+GRANT EXECUTE ON PROCEDURE pandabank.sp_cliente_transferencia TO 'rol_cliente'@'localhost';
 
 #Empleado de ventanilla (cajero): saber quien es el cliente y quien es quien en el banco
 GRANT SELECT ON pandabank.v_clientes_publico     TO 'rol_empleado'@'localhost';

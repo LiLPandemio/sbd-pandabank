@@ -1,6 +1,7 @@
 # +-----------------------------------------------------------------------+
-# |  @author     Marc Moreno (LiLPandemio)                                |
+# |  @author     Marc Moreno (LiLPandemio), Adria Vidosa (Aty)            |
 # |  @email      marc.moreno@estudiant.enti.cat                           |
+# |              adria.vidosa@estudiant.enti.cat                          |
 # |  @project    sbd-pandabank                                            |
 # +-----------------------------------------------------------------------+
 # Bastionado de PandaBank que se hace desde dentro (M2). Lo que es config del server esta en
@@ -65,8 +66,10 @@ GRANT INSERT         ON transferencias TO 'rol_definer'@'localhost';
 GRANT SELECT, INSERT ON prestamos      TO 'rol_definer'@'localhost';   -- el COUNT de vivos y el alta
 -- El definer tambien tiene que poder ejecutar SUS procedimientos, si no ni root puede llamarlos (error 1370).
 -- El EXECUTE de fn_usuario_conectado va directo en 02_vistas.sql, porque mysql lo pide al crear las vistas
-GRANT EXECUTE ON PROCEDURE sp_transferencia     TO 'rol_definer'@'localhost';
-GRANT EXECUTE ON PROCEDURE sp_conceder_prestamo TO 'rol_definer'@'localhost';
+GRANT EXECUTE ON PROCEDURE sp_transferencia_base     TO 'rol_definer'@'localhost';
+GRANT EXECUTE ON PROCEDURE sp_transferencia          TO 'rol_definer'@'localhost';
+GRANT EXECUTE ON PROCEDURE sp_cliente_transferencia  TO 'rol_definer'@'localhost';
+GRANT EXECUTE ON PROCEDURE sp_conceder_prestamo      TO 'rol_definer'@'localhost';
 GRANT 'rol_definer'@'localhost' TO 'pandabank_definer'@'localhost';
 SET DEFAULT ROLE ALL TO 'pandabank_definer'@'localhost';
 EOSQL
