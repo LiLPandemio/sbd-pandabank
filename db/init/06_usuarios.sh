@@ -31,11 +31,12 @@ fi
 #Cuenta del seed. SOLO desde 127.0.0.1: el contenedor seed comparte la red del de la BD (network_mode
 #service:db en el compose), asi que ese es el unico sitio desde el que llega. Con skip_name_resolve
 #'127.0.0.1' es TCP por loopback y NO casa con el socket ('localhost'), ni con nada de fuera.
-#REQUIRE SSL ademas del require_secure_transport del cnf (8.2 del CIS), por si un dia alguien lo quita.
+#Sin REQUIRE SSL: el TLS ya lo obliga require_secure_transport (cnf) a TODAS las conexiones por TCP. Con REQUIRE SSL
+#en la cuenta, una conexion sin TLS daba 1045 (acceso denegado a secas) y tapaba el 3159 del control global.
 #Sin FAILED_LOGIN_ATTEMPTS: si alguien la revienta a fallos, el seed no arranca (y no aporta nada)
 docker_process_sql <<EOSQL
 CREATE USER 'pandabank_carga'@'127.0.0.1' IDENTIFIED BY '${MYSQL_CARGA_PASSWORD}'
-    REQUIRE SSL WITH MAX_USER_CONNECTIONS 2;
+    WITH MAX_USER_CONNECTIONS 2;
 GRANT 'rol_carga'@'localhost' TO 'pandabank_carga'@'127.0.0.1';
 SET DEFAULT ROLE ALL TO 'pandabank_carga'@'127.0.0.1';
 
