@@ -20,7 +20,12 @@ El acceso pasa a 6 roles de negocio que solo tienen vistas y procedimientos, má
 
 ## 2. Reparto de trabajo
 
-Pendiente (Adrià).
+| Miembro | Tareas | Commits principales |
+|---------|--------|---------------------|
+| Adrià Vidosa | Diseño de la matriz RBAC, roles y privilegios ("05_roles.sql"), cuentas de prueba con su rol ("06_usuarios.sh"), FIX del IBAN con espacios, "sp_cliente_transferencia", vistas del auditor y del admin, pruebas de los roles y sus evidencias, caso del IBAN en "fallos_m1.sh", README, apartados 2, 3.3, 3.4, 3.5, 4.2 y 6 | d849e10, 2c9a12f, 86c0216, 207112c, 7bfbbdb, 0ceef3d, c35945c, c0bbe33, 896973d |
+| Marc Moreno | Checklist CIS con sus evidencias, fichero de configuración y compose, "04_bastionado.sh", cuenta propia del seed, marca del initdb, DEFINER "pandabank_definer" y "fn_usuario_conectado()", "sp_gestor_conceder_prestamo" y "v_clientes_sucursal", "fallos_m1.sh", "dos_sesiones.sh" como root, pruebas de M1 en M2, apartados 1, 3.1, 3.2, 4.1, 4.3, 4.4 y 5 | 9708056, 8826d98, 174d897, 2a388a3, 610ed44, ca9afea, ac0e4e5, 24a9425, d00f100, 1c16d16, d277d44, f0c7de3 |
+
+Marc lleva el bastionado (tareas 1 y 2 del enunciado) y Adrià el control de acceso (tareas 3, 4 y 5). Los procedimientos que comprueban quién llama se reparten como en M1: la transferencia es de Adrià y el préstamo de Marc.
 
 ## 3. Desarrollo
 
@@ -86,20 +91,73 @@ CREATE DEFINER = 'pandabank_definer'@'localhost' FUNCTION fn_usuario_conectado()
 -- en las vistas, en vez de u.usuario = SUBSTRING_INDEX(USER(), '@', 1)
 WHERE u.usuario = fn_usuario_conectado() COLLATE utf8mb4_bin
 ```
+-- empleado.demo (gestor), cuentas 47 y 13
+| cliente_suyo |
+| SUCCESS      |
+| cliente_de_otro_gestor |
+| CLIENTE_NO_ASIGNADO    |
+-- mledesma1 (director), cuentas 13 y 1
+| cliente_de_su_sucursal |
+| SUCCESS                |
+| cliente_de_otra_sucursal |
+| CLIENTE_NO_ASIGNADO      |
+-- nmateos5 (cajero)
 
 El nombre es todo lo anterior a la última "@" (el host no puede llevar "@", el nombre sí) y se compara en binario, no con "utf8mb4_0900_ai_ci", que ignoraba mayúsculas y tildes. "USER()" es el nombre que manda el cliente y coincide con el de la cuenta mientras no haya cuentas anónimas (control 7.7).
 
 ### 3.3 Matriz RBAC
 
-Pendiente (Adrià).
+La matriz completa, con las cuentas técnicas y de prueba, está en "docs/M2/matriz_rbac.md". Se definen 6 roles de negocio, uno por perfil de "usuarios.rol" y, en los empleados, uno por puesto. Ningún rol de negocio tiene privilegios sobre tablas.
+
+| Rol | Justificación | `v_clientes_publico` | `v_empleados_directorio` | `v_mis_cuentas` | `v_mis_movimientos` | `v_mis_clientes` | `v_clientes_sucursal` | `v_usuarios_app` | `v_auditoria` | `v_control_integridad` | `sp_cliente_transferencia` | `sp_gestor_conceder_prestamo` | Tablas |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Administrador (`rol_admin`) | Usuarios de la app y registro. No ve clientes | — | S | — | — | — | — | S, U (`activo`, `intentos_fallidos`) | S | — | — | — | — |
+| Empleado ventanilla (`rol_empleado`) | Identificar clientes y compañeros | S | S | — | — | — | — | — | — | — | — | — | — |
+| Empleado gestor (`rol_gestor`) | Sus clientes y sus préstamos | S (h) | S (h) | — | — | S | — | — | — | — | — | E | — |
+| Empleado director (`rol_director`) | Toda su sucursal | S (h) | S (h) | — | — | S (h) | S | — | — | — | — | E (h) | — |
+| Auditor (`rol_auditor`) | Registro e integridad, solo lectura | — | S | — | — | — | — | — | S | S | — | — | — |
+| Cliente (`rol_cliente`) | Lo suyo y transferir desde sus cuentas | — | — | S | S | — | — | — | — | — | E | — | — |
+
+"(h)" es heredado: "rol_gestor" incluye "rol_empleado" y "rol_director" incluye "rol_gestor".
+
+Roles técnicos, con privilegios tabla a tabla o columna a columna y nunca sobre la BD entera:
+
+- "rol_app" (cuenta de la app): de "usuarios", lectura de las columnas del login y UPDATE de "intentos_fallidos" y "ultimo_login". En "auditoria", solo INSERT.
+- "rol_carga" (cuenta del seed): SELECT, INSERT y DELETE sobre las 10 tablas, sin UPDATE ni DDL.
+- "rol_definer" (cuenta "pandabank_definer"): lo que usan vistas y procedimientos, sin DNI, salario ni contraseña.
+
+Criterios: mínimo privilegio, escrituras de negocio solo por procedimientos que comprueban quién llama, separación de funciones (el admin no ve clientes y el auditor no modifica nada) y ningún DDL fuera de root.
 
 ### 3.4 Implementación de los roles
 
-Pendiente (Adrià).
+Los roles se crean en "05_roles.sql" con host "localhost" y no con el "%" por defecto. En MySQL un rol es una cuenta bloqueada sin contraseña, y con "%" sale en el control 7.6. La herencia va con GRANT de rol a rol. "06_usuarios.sh" crea las cuentas, les concede su rol y lo deja activo al entrar con SET DEFAULT ROLE.
+
+Dos privilegios van por columna. "rol_admin" tiene UPDATE solo de "activo" e "intentos_fallidos" sobre "v_usuarios_app", que es una vista de una tabla sin la contraseña y por eso admite UPDATE. "rol_app" lee de "usuarios" solo las columnas del login.
+
+Las escrituras de negocio comprueban quién llama. El cuerpo de "sp_transferencia" y de "sp_conceder_prestamo" pasa a un procedimiento base con un parámetro más. Los de M1 lo llaman sin comprobación (para root y las pruebas de M1, ningún rol de negocio los tiene) y los nuevos con ella:
+
+```sql
+IF p_solo_titular = 1 THEN
+    SELECT COUNT(*) INTO v_es_suya
+    FROM cuentas c JOIN usuarios u ON u.id_clientes = c.id_clientes
+    WHERE c.id_cuentas = p_id_origen
+      AND u.usuario = fn_usuario_conectado() COLLATE utf8mb4_bin
+      AND u.rol = 'cliente' AND u.activo = 1;
+    IF v_es_suya = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'CUENTA_NO_AUTORIZADA';
+    END IF;
+END IF;
+```
+
+Va justo después de START TRANSACTION y antes de mirar importe o saldo, por lo que de una cuenta ajena no se devuelve nada, ni siquiera si existe. En "sp_gestor_conceder_prestamo" el empleado es el de la cuenta conectada y no el de un parámetro, y el cliente tiene que ser suyo o, si es director, de un gestor de su sucursal ("CLIENTE_NO_ASIGNADO").
+
+El FIX del IBAN también va en la base: se quitan espacios y guiones, se pasa a mayúsculas y se comprueba la forma antes de buscar la cuenta ("IBAN_INVALIDO" si no la tiene).
 
 ### 3.5 Pruebas de los roles
 
-Pendiente (Adrià).
+"db/m2/pruebas/roles.sh" saca como root los privilegios de cada rol y lanza un fichero por rol con su cuenta de MySQL ("rol_cliente.sql" es el mismo para los dos clientes, como en M1). Cada fichero separa lo que tiene que funcionar de lo que tiene que fallar, con el código esperado en el comentario. También prueba el bloqueo de un usuario por el admin, la cuenta de la app, la de carga y el definer.
+
+Cada denegación se revisa en la salida para que sea por privilegio (1142, 1143, 1370, 1227 o 3530) y no por una tabla que no existe, un error de sintaxis o una cuenta que no puede entrar. Las que no son de privilegio se marcan: "CUENTA_NO_AUTORIZADA" y "CLIENTE_NO_ASIGNADO" vienen de los procedimientos y los 1054 son columnas que la vista no tiene.
 
 ## 4. Evidencias
 
@@ -145,7 +203,55 @@ Las 5 vistas y 2 procedimientos de M1 tenían DEFINER "root@localhost". En M2 la
 
 ### 4.2 Roles
 
-Pendiente (Adrià).
+El mismo fichero con los dos clientes. A cada uno solo le sale la transferencia desde su cuenta:
+
+```
+-- cliente.demo (cuenta 1)
+| desde_la_1 |
+| SUCCESS    |
+| desde_la_4           |
+| CUENTA_NO_AUTORIZADA |
+-- anabelen.garcia969 (cuentas 4, 5 y 6)
+| desde_la_1           |
+| CUENTA_NO_AUTORIZADA |
+| desde_la_4 |
+| SUCCESS    |
+```
+
+Escalada de privilegios con "cliente.demo":
+
+```
+ERROR 1370 (42000) at line 36: execute command denied to user 'cliente.demo'@'localhost' for routine 'pandabank.sp_transferencia'
+ERROR 3530 (HY000) at line 41: `rol_admin`@`localhost` is not granted to `cliente.demo`@`localhost`
+ERROR 1227 (42000) at line 42: Access denied; you need (at least one of) the CREATE USER privilege(s) for this operation
+```
+
+Préstamos:
+
+```
+-- empleado.demo (gestor), cuentas 47 y 13
+| cliente_suyo |
+| SUCCESS      |
+| cliente_de_otro_gestor |
+| CLIENTE_NO_ASIGNADO    |
+-- mledesma1 (director), cuentas 13 y 1
+| cliente_de_su_sucursal |
+| SUCCESS                |
+| cliente_de_otra_sucursal |
+| CLIENTE_NO_ASIGNADO      |
+-- nmateos5 (cajero)
+ERROR 1370 (42000) at line 19: execute command denied to user 'nmateos5'@'localhost' for routine 'pandabank.sp_gestor_conceder_prestamo'
+```
+
+Admin, app y carga:
+
+```
+ERROR 1143 (42000) at line 19: UPDATE command denied to user 'admin.demo'@'localhost' for column 'rol' in table 'v_usuarios_app'
+ERROR 1143 (42000) at line 21: UPDATE command denied to user 'pandabank_app'@'localhost' for column 'rol' in table 'usuarios'
+ERROR 1142 (42000) at line 7: DROP command denied to user 'pandabank_carga'@'127.0.0.1' for table 'auditoria'
+```
+
+Con "anabelen.garcia969" bloqueada en la app por el admin, "v_mis_cuentas" le devuelve 0 filas y su transferencia "CUENTA_NO_AUTORIZADA". Al desbloquearla vuelven sus 3 cuentas.
 
 ### 4.3 Fallos de la revisión de M1, antes y después
 
@@ -195,4 +301,23 @@ La prueba del 8.1 fallaba por el motivo equivocado: sin TLS, `pandabank_carga` d
 
 ## 6. Riesgos pendientes
 
-Pendiente (Adrià).
+Amenazas de M0 que tocaban en M2:
+
+| ID | Estado tras M2 | Qué falta |
+|----|----------------|-----------|
+| T02 | Corregida. La app solo tiene "rol_app" (login y registro) | Lo que necesite la app de M3 y el host desde el que conecta |
+| T03 | Corregida. Sin "root"@"%" y con el puerto en 127.0.0.1 | Nada en este hito |
+| T04 | Corregida. Los roles de negocio solo leen vistas y el filtro de identidad compara en binario | Identificar al usuario cuando la app use una sola cuenta (M3) |
+| T10 | Mitigada. Solo root puede hacer UPDATE directo de "cuentas.saldo" | Nada en este hito |
+| T12 | Mitigada. La app solo inserta en "auditoria" y el auditor solo lee | Root y "rol_carga" pueden borrar. Copia del registro fuera de la BD (M4) |
+
+Lo que sigue sin proteger:
+
+- Un KILL QUERY (error 1317) dentro de un procedimiento no pasa por el EXIT HANDLER y deja la transacción abierta con la mitad escrita. Una llamada con una transacción ya abierta da 1568 y el ROLLBACK se lleva también el trabajo del llamante. "mysql-connector" trabaja con "autocommit=0", por lo que en M3 la app tiene que hacer ROLLBACK ante cualquier error y llamar a los procedimientos sin transacción abierta.
+- Las vistas de filas y los procedimientos identifican a quien llama por su cuenta de MySQL. Con una sola cuenta para la app, "USER()" ya no dice qué cliente es. Se decide en M3.
+- La contraseña de root está en el entorno del contenedor (se ve con "docker inspect") y los scripts usan "MYSQL_PWD" (CIS 1.4). Se revisa en M3 con las credenciales de la app.
+- MySQL Community no tiene plugin de auditoría y "connection_control" no se aplica (apartado 3.1). El registro de actividad lo dejará la app en M3.
+- Sin cifrado en reposo ni del binlog, y el certificado TLS es autofirmado. Se aborda en M3.
+- "rol_carga" puede borrar todas las tablas, incluida "auditoria". Solo existe porque hay datos sintéticos, en producción no habría seed.
+- Las cuentas de prueba comparten "MYSQL_DEMO_PASSWORD", y "anabelen.garcia969", "nmateos5" y "mledesma1" dependen de la semilla del seed.
+- El DNI enmascarado en "v_clientes_publico" es de M3, y el definer necesitará leer esa columna.
