@@ -22,7 +22,7 @@ El acceso pasa a 6 roles de negocio que solo tienen vistas y procedimientos, má
 
 | Miembro | Tareas | Commits principales |
 |---------|--------|---------------------|
-| Adrià Vidosa | Diseño de la matriz RBAC, roles y privilegios ("05_roles.sql"), cuentas de prueba con su rol ("06_usuarios.sh"), FIX del IBAN con espacios, "sp_cliente_transferencia", vistas del auditor y del admin, pruebas de los roles y sus evidencias, caso del IBAN en "fallos_m1.sh", README, apartados 2, 3.3, 3.4, 3.5, 4.2 y 6 | d849e10, 2c9a12f, 86c0216, 207112c, 7bfbbdb, 0ceef3d, c35945c, c0bbe33, 896973d |
+| Adrià Vidosa | Diseño de la matriz RBAC, roles y privilegios ("05_roles.sql"), cuentas de prueba con su rol ("06_usuarios.sh"), FIX del IBAN con espacios, "sp_cliente_transferencia", vistas del auditor y del admin, pruebas de los roles y sus evidencias, caso del IBAN en "fallos_m1.sh", README, apartados 2, 3.3, 3.4, 3.5, 4.2 y 6 | d849e10, 2c9a12f, 86c0216, 207112c, 7bfbbdb, 0ceef3d, c35945c, c0bbe33, 896973d, 98481b9 |
 | Marc Moreno | Checklist CIS con sus evidencias, fichero de configuración y compose, "04_bastionado.sh", cuenta propia del seed, marca del initdb, DEFINER "pandabank_definer" y "fn_usuario_conectado()", "sp_gestor_conceder_prestamo" y "v_clientes_sucursal", "fallos_m1.sh", "dos_sesiones.sh" como root, pruebas de M1 en M2, apartados 1, 3.1, 3.2, 4.1, 4.3, 4.4 y 5 | 9708056, 8826d98, 174d897, 2a388a3, 610ed44, ca9afea, ac0e4e5, 24a9425, d00f100, 1c16d16, d277d44, f0c7de3 |
 
 Marc lleva el bastionado (tareas 1 y 2 del enunciado) y Adrià el control de acceso (tareas 3, 4 y 5). Los procedimientos que comprueban quién llama se reparten como en M1: la transferencia es de Adrià y el préstamo de Marc.
@@ -126,10 +126,12 @@ Las escrituras de negocio comprueban quién llama. El cuerpo de "sp_transferenci
 ```sql
 IF p_solo_titular = 1 THEN
     SELECT COUNT(*) INTO v_es_suya
-    FROM cuentas c JOIN usuarios u ON u.id_clientes = c.id_clientes
+    FROM cuentas c
+    JOIN usuarios u ON u.id_clientes = c.id_clientes
     WHERE c.id_cuentas = p_id_origen
       AND u.usuario = fn_usuario_conectado() COLLATE utf8mb4_bin
-      AND u.rol = 'cliente' AND u.activo = 1;
+      AND u.rol = 'cliente'
+      AND u.activo = 1;
     IF v_es_suya = 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'CUENTA_NO_AUTORIZADA';
     END IF;
